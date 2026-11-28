@@ -1,0 +1,89 @@
+# review-gate: lives in .github/workflows/review-gate.yml; the required check is "gate" on main and develop.
+# PR: the last review-loop review (by owner/member/collaborator, not dismissed) is on the head commit and says
+# "No findings" (release and back-merge PRs from this repo's develop/main are exempt), and every issue the PR
+# closes has all "Done when" boxes ticked. Issue closed as completed with an open box: reopened.
+name: review-gate
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  pull_request_review:
+    types: [submitted, dismissed]
+  issues:
+    types: [closed]
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  REPO: ${{ github.repository }}
+  # open_boxes: print unticked boxes in the "Done when" block (from that line to the next bold line, heading or <details>)
+  # closing_refs: print issue numbers after a closing keyword that stands as its own word
+  # last_review: from slurped reviews JSON, print "<commit> <first line>" of the last loop review by a collaborator, not dismissed
+  LIB: |
+    open_boxes() { awk '/^(\*\*|#+ *)Done when/ {f=1; next} f && /^(\*\*|#|<details)/ {f=0} f && /^[[:space:]]*[-*+] \[ \]/'; }
+    closing_refs() { grep -ioE '(^|[^[:alnum:]_])(close[sd]?|fix(e[sd])?|resolve[sd]?):? #[0-9]+' | grep -oE '[0-9]+$' | sort -u; }
+    last_review() { jq -r 'add // [] | [.[] | select(.state != "DISMISSED")
+      | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
+      | select(.body | test("^\\*\\*Review [0-9]+/5"))] | last // empty
+      | "\(.commit_id) \(.body | split("\n")[0])"'; }
+jobs:
+  gate:
+    if: github.event_name != 'issues'
+    runs-on: ubuntu-latest
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      EXEMPT: ${{ github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'develop' || github.event.pull_request.head.ref == 'main') }}
+    steps:
+      - name: Self-test the parsers
+        run: |
+          eval "$LIB"
+          t=$'**Done when**\n- [x] a\n- [ ] b\n\n<details>\n- [ ] c\n</details>'
+          [ "$(open_boxes <<<"$t")" = "- [ ] b" ]
+          [ -z "$(open_boxes <<<$'**Done when**\n- [x] a')" ]
+          [ "$(open_boxes <<<$'**Done when**\n* [ ] d')" = "* [ ] d" ]
+          [ -n "$(open_boxes <<<$'**Done when**\r\n- [ ] e\r\n')" ]
+          [ -n "$(open_boxes <<<$'## Done when\n- [ ] f')" ]
+          [ -z "$(open_boxes <<<$'Goal: the Done when list\n- [ ] g\n**Done when**\n- [x] h')" ]
+          [ "$(closing_refs <<<$'Closes #3\nprefix #4 disclose #5 (fixes: #6) Refs #7' | tr '\n' ' ')" = "3 6 " ]
+          rv() { printf '{"state":"%s","author_association":"%s","commit_id":"%s","body":"%s"}' "$@"; }
+          [ "$(last_review <<<"[[$(rv COMMENTED OWNER a '**Review 1/5 · M** - 2 findings.')],[$(rv DISMISSED OWNER b '**Review 2/5 · M** - No findings.'),$(rv COMMENTED NONE c '**Review 3/5 · M** - No findings.'),$(rv COMMENTED OWNER d 'looks fine')]]")" = "a **Review 1/5 · M** - 2 findings." ]
+          [ -z "$(last_review <<<'[[]]')" ]
+          [ "$(last_review <<<"[[$(rv COMMENTED OWNER e '**Review 4/5 · M** - 1 finding.\nNo findings after the fix.')]]")" = "e **Review 4/5 · M** - 1 finding." ]
+      - name: Last review loop round has no findings
+        if: env.EXEMPT != 'true'
+        run: |
+          head=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+          reviews=$(gh api --paginate --slurp "repos/$REPO/pulls/$PR/reviews")
+          eval "$LIB"
+          last=$(last_review <<<"$reviews")
+          echo "head $head"; echo "last review: ${last:-none}"
+          [ -n "$last" ] || { echo "::error::No review loop review yet."; exit 1; }
+          [ "${last%% *}" = "$head" ] || { echo "::error::Last review is not on the head commit: review again."; exit 1; }
+          grep -q 'No findings' <<<"$last" || { echo "::error::Last review has findings."; exit 1; }
+      - name: Closed issues have every Done when box ticked
+        run: |
+          eval "$LIB"
+          body=$(gh api "repos/$REPO/pulls/$PR" --jq '.body // ""')
+          linked=$(gh pr view "$PR" -R "$REPO" --json closingIssuesReferences --jq '.closingIssuesReferences[].number')
+          fail=0
+          for n in $( { closing_refs <<<"$body"; echo "$linked"; } | grep . | sort -u); do
+            ib=$(gh api "repos/$REPO/issues/$n" --jq '.body // ""')
+            if [ -n "$(open_boxes <<<"$ib")" ]; then echo "::error::#$n has an open Done when box."; fail=1; fi
+          done
+          exit $fail
+  reopen:
+    if: github.event_name == 'issues' && github.event.issue.state_reason == 'completed'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      N: ${{ github.event.issue.number }}
+    steps:
+      - name: Reopen when a Done when box is open
+        run: |
+          eval "$LIB"
+          ib=$(gh api "repos/$REPO/issues/$N" --jq '.body // ""')
+          if [ -n "$(open_boxes <<<"$ib")" ]; then
+            gh issue reopen "$N" -R "$REPO" -c "Reopened: a Done when box is still open. Tick it once it is met, or close as not planned."
+          fi
