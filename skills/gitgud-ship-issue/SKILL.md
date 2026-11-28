@@ -70,8 +70,9 @@ gh api repos/{owner}/{repo}/pulls/<N>/reviews/<review-id>/comments --jq '.[] | {
 A finding whose line is outside the diff goes into the review body instead. "No findings": first tick the "Done when" boxes this review or your own checks confirmed, then post the one-line review comment `**Review 3/5 · <model>** - No findings.` and end the loop. Posting it last re-runs the `gate` check (Rules) after the ticks; a box ticked later by hand needs a re-run of that check (`gh run rerun <run-id>`). A box nobody could confirm stays open: the PR does not merge.
 
 ```bash
-gh issue view <issue> --json body -q .body > /tmp/issue.md || exit 1
-awk -v box='<exact text of one confirmed box>' '$0 == "- [ ] " box {$0 = "- [x] " box} 1' /tmp/issue.md > /tmp/issue-ticked.md   # once per confirmed box
+gh issue view <issue> --json body -q .body | tr -d '\r' > /tmp/issue.md || exit 1
+BOX='<exact text of one confirmed box>' awk '$0 == "- [ ] " ENVIRON["BOX"] {$0 = "- [x] " ENVIRON["BOX"]} 1' /tmp/issue.md > /tmp/issue-ticked.md   # once per confirmed box
+cmp -s /tmp/issue.md /tmp/issue-ticked.md && { echo "box not found"; exit 1; }
 mv /tmp/issue-ticked.md /tmp/issue.md && gh issue edit <issue> --body-file /tmp/issue.md
 ```
 
