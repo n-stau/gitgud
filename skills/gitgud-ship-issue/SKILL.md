@@ -18,7 +18,7 @@ This skill orchestrates; the steps follow `gitgud-issue` (issue text), `gitgud-b
 - Issue from someone without write access (`gitgud-issue` section 5): ask the user before implementing.
 - At most 5 agents at once; parallel agents never touch the same files.
 - One issue, one branch, one PR. After review has started, fixes are new commits: no rebase, no force push.
-- GitHub enforces the loop with the required check `gate` from `review-gate.yml` next to this file: a PR merges only when its last loop review is on the head commit and says "No findings", and every issue it closes has all "Done when" boxes ticked; an issue closed as completed with an open box is reopened. Repo without `.github/workflows/review-gate.yml`: offer to add it by its own PR (it changes `.github/`, so the user reviews it), then require `gate` in the rulesets of `main` and `develop`.
+- GitHub enforces the loop with the required check `gate` from `review-gate.yml` next to this file: a PR merges only when its last loop review (by the owner or a collaborator) is on the head commit and says "No findings" (release and back-merge PRs from `develop`/`main` are exempt from this part), and every issue it closes has all "Done when" boxes ticked; an issue closed as completed with an open box is reopened. Repo without `.github/workflows/review-gate.yml`: offer to add it by its own PR (it changes `.github/`, so the user reviews it), then require `gate` in the rulesets of `main` and `develop`.
 
 ## 1. Issue
 
@@ -67,7 +67,7 @@ gh api -X POST repos/{owner}/{repo}/pulls/<N>/reviews --input /tmp/review.json -
 gh api repos/{owner}/{repo}/pulls/<N>/reviews/<review-id>/comments --jq '.[] | {id, path, line}'
 ```
 
-A finding whose line is outside the diff goes into the review body instead. "No findings": first tick the "Done when" boxes this review or your own checks confirmed, then post the one-line review comment `**Review 3/5 · <model>** - No findings.` and end the loop. Posting it last re-runs the `gate` check (section 5) after the ticks. A box nobody could confirm stays open: the PR does not merge.
+A finding whose line is outside the diff goes into the review body instead. "No findings": first tick the "Done when" boxes this review or your own checks confirmed, then post the one-line review comment `**Review 3/5 · <model>** - No findings.` and end the loop. Posting it last re-runs the `gate` check (Rules) after the ticks; a box ticked later by hand needs a re-run of that check (`gh run rerun <run-id>`). A box nobody could confirm stays open: the PR does not merge.
 
 ```bash
 gh issue view <issue> --json body -q .body > /tmp/issue.md   # in the file: "- [ ]" -> "- [x]" for each confirmed box
@@ -90,7 +90,6 @@ Merge only when all of these hold; otherwise do not merge and report:
 
 ```bash
 sha=<sha from 4a of the clean round>   # paste it literally: shell variables do not survive between calls
-! gh issue view <issue> --json body -q .body | grep -q -- '- \[ \]' || exit 1   # an open box left: stop and report
 [ -n "$sha" ] && [ "$(gh pr view <N> --json headRefOid -q .headRefOid)" = "$sha" ] || exit 1   # moved head: stop and report
 cd "<main checkout>"                  # leave the issue worktree before removing it
 git worktree remove "../<repo>-<N>"   # if a worktree was used: the branch is on GitHub
