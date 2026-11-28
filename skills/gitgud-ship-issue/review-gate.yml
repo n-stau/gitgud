@@ -1,0 +1,59 @@
+# Copy to .github/workflows/review-gate.yml and require the check "gate" on main and develop.
+# PR: the review loop's last review is on the head commit and says "No findings" (not for develop/main heads),
+# and every issue the PR closes has all "Done when" boxes ticked. Issue closed as completed with an open box: reopened.
+name: review-gate
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  pull_request_review:
+    types: [submitted]
+  issues:
+    types: [closed]
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+jobs:
+  gate:
+    if: github.event_name != 'issues'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+    steps:
+      - name: Last review loop round has no findings
+        if: env.HEAD_REF != 'develop' && env.HEAD_REF != 'main'
+        run: |
+          head=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+          # shortcut: reads the first 100 reviews, enough for 5 rounds
+          last=$(gh api "repos/$REPO/pulls/$PR/reviews?per_page=100" \
+            --jq '[.[] | select(.body | test("^\\*\\*Review [0-9]+/5"))] | last // empty | "\(.commit_id) \(.body | split("\n")[0])"')
+          echo "head $head"; echo "last review: ${last:-none}"
+          [ -n "$last" ] || { echo "::error::No review loop review yet."; exit 1; }
+          [ "${last%% *}" = "$head" ] || { echo "::error::Last review is not on the head commit: review again."; exit 1; }
+          grep -q 'No findings' <<<"$last" || { echo "::error::Last review has findings."; exit 1; }
+      - name: Closed issues have every Done when box ticked
+        run: |
+          body=$(gh api "repos/$REPO/pulls/$PR" --jq '.body // ""')
+          fail=0
+          for n in $(grep -ioE '(close[sd]?|fix(e[sd])?|resolve[sd]?):? #[0-9]+' <<<"$body" | grep -oE '[0-9]+$' | sort -u); do
+            if gh api "repos/$REPO/issues/$n" --jq '.body // ""' | grep -q -- '- \[ \]'; then
+              echo "::error::#$n has an open Done when box."; fail=1
+            fi
+          done
+          exit $fail
+  reopen:
+    if: github.event_name == 'issues' && github.event.issue.state_reason == 'completed'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      N: ${{ github.event.issue.number }}
+    steps:
+      - name: Reopen when a Done when box is open
+        run: |
+          if gh api "repos/$REPO/issues/$N" --jq '.body // ""' | grep -q -- '- \[ \]'; then
+            gh issue reopen "$N" -R "$REPO" -c "Reopened: a Done when box is still open. Tick it once it is met, or close as not planned."
+          fi
