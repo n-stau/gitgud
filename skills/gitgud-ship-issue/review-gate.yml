@@ -84,8 +84,9 @@ jobs:
       - name: Re-run failed gate runs of the head commit
         run: |
           ids=$(gh run list -R "$REPO" --workflow review-gate.yml --commit "$SHA" --status failure --json databaseId --jq '.[].databaseId')
-          for id in $ids; do gh run rerun "$id" -R "$REPO" --failed; done
-          echo "re-ran: ${ids:-none}"
+          for id in $ids; do
+            if gh run rerun "$id" -R "$REPO" --failed; then echo "re-ran $id"; else echo "::warning::could not re-run $id"; fi
+          done
   reopen:
     if: github.event_name == 'issues' && github.event.issue.state_reason == 'completed'
     runs-on: ubuntu-latest
