@@ -2,6 +2,7 @@
 # PR: the last review-loop review (by owner/member/collaborator, not dismissed) is on the head commit and says
 # "No findings" (release and back-merge PRs from this repo's develop/main are exempt), and every issue the PR
 # closes has all "Done when" boxes ticked. Issue closed as completed with an open box: reopened.
+# A new review re-runs the failed gate runs of the head commit: GitHub blocks the merge while any of them failed.
 name: review-gate
 on:
   pull_request:
@@ -29,7 +30,7 @@ env:
       | "\(.commit_id) \(.body | split("\n")[0])"'; }
 jobs:
   gate:
-    if: github.event_name != 'issues'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     env:
       PR: ${{ github.event.pull_request.number }}
@@ -72,6 +73,19 @@ jobs:
             if [ -n "$(open_boxes <<<"$ib")" ]; then echo "::error::#$n has an open Done when box."; fail=1; fi
           done
           exit $fail
+  refresh:
+    if: github.event_name == 'pull_request_review'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    env:
+      SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Re-run failed gate runs of the head commit
+        run: |
+          ids=$(gh run list -R "$REPO" --workflow review-gate.yml --commit "$SHA" --status failure --json databaseId --jq '.[].databaseId')
+          for id in $ids; do gh run rerun "$id" -R "$REPO" --failed; done
+          echo "re-ran: ${ids:-none}"
   reopen:
     if: github.event_name == 'issues' && github.event.issue.state_reason == 'completed'
     runs-on: ubuntu-latest
