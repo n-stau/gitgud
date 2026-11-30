@@ -116,8 +116,8 @@ Used when the repo has `develop` or the user asks for this model. `main` holds r
   git fetch origin
   git log --oneline --no-merges origin/main..origin/develop          # what the release contains
   git log --no-merges --format=%B origin/main..origin/develop | grep -ioE '(close[sd]?|fix(e[sd])?|resolve[sd]?):? #[0-9]+' | sort -u   # issues it closes
-  gh pr list --base develop --state merged --limit 50 --json number,title,mergedAt,closingIssuesReferences
-  # write /tmp/release.md: body per gitgud-pr section 4, an Included list (- #12 watchdog: no error lines before first loot), one Closes #N line per issue
+  gh pr list --base develop --state merged --limit 50 --json number,title,mergedAt,closingIssuesReferences,body --jq '.[] | "#\(.number) \(.mergedAt) \(.title)\(if (.body // "") | test("Changes checks") then " [changes checks]" else "" end)"'   # only PRs merged since the last release
+  # write /tmp/release.md: body per gitgud-pr section 4, an Included list (- #12 watchdog: no error lines before first loot), a Changes checks list of the PRs marked [changes checks], one Closes #N line per issue
   gh pr create --base main --head develop --title "release: <summary>" --body-file /tmp/release.md
   sha=$(gh pr view <N> --json headRefOid -q .headRefOid)    # show it with the body: the go covers exactly this commit
   gh repo view --json deleteBranchOnMerge -q .deleteBranchOnMerge   # true would delete develop on merge: stop and ask
