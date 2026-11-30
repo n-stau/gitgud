@@ -125,7 +125,7 @@ Used when the repo has `develop` or the user asks for this model. `main` holds r
   sha=$(gh pr view <N> --json headRefOid -q .headRefOid)    # show it with the body: the go covers exactly this commit
   gh repo view --json deleteBranchOnMerge -q .deleteBranchOnMerge   # true would delete develop on merge: stop and ask
   gh pr checks <N> --watch --fail-fast && gh pr merge <N> --merge --match-head-commit "$sha"   # merge commit; never squash, never --delete-branch (it would delete develop)
-  for n in <each issue the release closes>; do gh issue edit "$n" --remove-label "status: ready for release"; done   # if the repo has that label: closed means done
+  [ "$(gh pr view <N> --json state -q .state)" = MERGED ] && for n in <each issue the release closes>; do gh issue edit "$n" --remove-label "status: ready for release"; done   # only after the merge, also a later one by hand; if the repo has that label
   ```
 
   Then tag from `main` and merge `main` back into `develop` with `gitgud-release`. No checks on the release PR: ask the user before merging.

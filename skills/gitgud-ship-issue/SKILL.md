@@ -34,12 +34,14 @@ The shipped issue carries exactly one status label, so the issue list shows wher
 ```bash
 for l in "status: in progress|fbca04|Branch exists, being built" "status: in review|1d76db|PR open, review loop running" "status: blocked|d93f0b|Loop stopped, needs the user" "status: ready for release|0e8a16|Merged into develop, waits for the release to main"; do
   IFS='|' read -r name color desc <<<"$l"; gh label create "$name" --color "$color" --description "$desc" --force   # creates or updates
-done   # once per repo, before the first status
-set_status() {   # set_status "<label>" <issue>: removes the other three, adds this one; functions do not survive between calls, so define it in each call
+done   # idempotent: removing a label the repo lacks would fail the edit
+set_status() {   # set_status "<label>" <issue>: removes the other three, adds this one
   others=$(printf '%s\n' "status: in progress" "status: in review" "status: blocked" "status: ready for release" | grep -vxF "$1" | paste -sd, -)
   gh issue edit "$2" --remove-label "$others" --add-label "$1"
 }
 ```
+
+Each `set_status` below means: run this whole block, then the call, in one shell call (functions do not survive between calls).
 
 ## 1. Issue
 
@@ -47,7 +49,7 @@ Find it, or write one if none matches, and rewrite unclear text per `gitgud-issu
 
 ## 2. Branch
 
-Branch from `develop`, linked to the issue, per `gitgud-branch` sections 1 and 8 (dirty tree, missing `develop`: tell the user when you create it). Then `set_status "status: in progress" <N>`.
+Branch from `develop`, linked to the issue, per `gitgud-branch` sections 1 and 8 (dirty tree, missing `develop`: tell the user when you create it). Then `set_status "status: in progress" <issue>`.
 
 Several issues at once: one worktree and one agent each, only issues whose changes do not overlap in files:
 
@@ -62,7 +64,7 @@ No host subagents: ship them one after another.
 1. Read the code the issue touches, implement the smallest change that meets every "Done when" check, add or update tests.
 2. Run what CI runs (`gitgud-pr` section 1), plus each "Done when" check you can run.
 3. Commit per `gitgud-commit`, push with `git push -u origin HEAD`.
-4. Too large for one PR (`gitgud-pr` section 3): `set_status "status: blocked" <N>`, stop and propose a split into follow-up issues (needs a yes), each shipped as its own branch and PR.
+4. Too large for one PR (`gitgud-pr` section 3): `set_status "status: blocked" <issue>`, stop and propose a split into follow-up issues (needs a yes), each shipped as its own branch and PR.
 5. Open the PR per `gitgud-pr` sections 4-5 with `--base develop`, `Closes #12`, ready, not draft, then `set_status "status: in review" <issue>`. Wait for checks: `gh pr checks --watch` (skip if the repo has none, and say so). A red check is handled like a finding (`gitgud-pr` section 6). If it changes files that decide its own checks (list in 4a, grep in section 5), append a **Changes checks** section with one file per bullet to the body (`gh pr view <N> --json body -q .body > /tmp/pr.md`, append, `gh pr edit <N> --body-file /tmp/pr.md`) before the first review round, and update the list after each fix round that touches more of them.
 
 ## 4. Review loop (until no findings)
@@ -125,8 +127,8 @@ sha=<sha from 4a of the clean round>   # paste it literally: shell variables do 
 [ -n "$sha" ] && [ "$(gh pr view <N> --json headRefOid -q .headRefOid)" = "$sha" ] || exit 1   # moved head: stop and report
 cd "<main checkout>"                  # leave the issue worktree before removing it
 git worktree remove "../<repo>-<N>"   # if a worktree was used: the branch is on GitHub
-gh pr merge <N> --squash --delete-branch --body "Closes #<issue>" --match-head-commit "$sha"
-set_status "status: ready for release" <issue>
+# Status labels block first (set_status)
+gh pr merge <N> --squash --delete-branch --body "Closes #<issue>" --match-head-commit "$sha" && set_status "status: ready for release" <issue> || { set_status "status: blocked" <issue>; exit 1; }
 git switch develop && git pull --ff-only
 ```
 
