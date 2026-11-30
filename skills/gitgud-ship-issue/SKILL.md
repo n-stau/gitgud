@@ -32,16 +32,17 @@ The shipped issue carries exactly one status label, so the issue list shows wher
 | `status: ready for release` | `0e8a16` | the PR is merged into `develop` (step 5); the release removes it |
 
 ```bash
+have=$(gh label list --limit 200 --json name -q '.[].name') || exit 1
 for l in "status: in progress|fbca04|Branch exists, being built" "status: in review|1d76db|PR open, review loop running" "status: blocked|d93f0b|Loop stopped, needs the user" "status: ready for release|0e8a16|Merged into develop, waits for the release to main"; do
-  IFS='|' read -r name color desc <<<"$l"; gh label create "$name" --color "$color" --description "$desc" --force   # creates or updates
-done   # idempotent: removing a label the repo lacks would fail the edit
+  IFS='|' read -r name color desc <<<"$l"; grep -qxF "$name" <<<"$have" || gh label create "$name" --color "$color" --description "$desc"
+done   # creates only missing labels (keeps your colors); removing a label the repo lacks would fail the edit
 set_status() {   # set_status "<label>" <issue>: removes the other three, adds this one
   others=$(printf '%s\n' "status: in progress" "status: in review" "status: blocked" "status: ready for release" | grep -vxF "$1" | paste -sd, -)
   gh issue edit "$2" --remove-label "$others" --add-label "$1"
 }
 ```
 
-Each `set_status` below means: run this whole block, then the call, in one shell call (functions do not survive between calls).
+Each `set_status` below means: run this whole block, then the call, in one shell call (functions do not survive between calls). When the loop resumes after a stop, set the label of the step it resumes at: `status: in progress` before the PR exists, else `status: in review`.
 
 ## 1. Issue
 
@@ -123,11 +124,11 @@ Merge only when all of these hold; otherwise do not merge, `set_status "status: 
   Every hit is a file that decides a check: it belongs in **Changes checks** and in the clean round's `Checked:` line; a hit that is missing there needs a new review round. The grep finds only paths a workflow names literally: check yourself the globs and directories workflows run (`skills/*/SKILL.md`, `pytest tests/`), the manifest entries and Makefile targets the workflows call, and scripts that call other scripts.
 
 ```bash
+# Status labels block first (set_status)
 sha=<sha from 4a of the clean round>   # paste it literally: shell variables do not survive between calls
-[ -n "$sha" ] && [ "$(gh pr view <N> --json headRefOid -q .headRefOid)" = "$sha" ] || exit 1   # moved head: stop and report
+[ -n "$sha" ] && [ "$(gh pr view <N> --json headRefOid -q .headRefOid)" = "$sha" ] || { set_status "status: blocked" <issue>; exit 1; }   # moved head: stop and report
 cd "<main checkout>"                  # leave the issue worktree before removing it
 git worktree remove "../<repo>-<N>"   # if a worktree was used: the branch is on GitHub
-# Status labels block first (set_status)
 if gh pr merge <N> --squash --delete-branch --body "Closes #<issue>" --match-head-commit "$sha"; then
   set_status "status: ready for release" <issue>
 else
