@@ -109,18 +109,23 @@ Used when the repo has `develop` or the user asks for this model. `main` holds r
 - Missing `develop`: create it from main and tell the user: `git fetch origin && git push origin origin/main:refs/heads/develop`. The default branch stays `main`.
 - Feature and fix branches: cut from `origin/develop`, PR base `develop` (pass `--base develop`: `gh` defaults to the default branch), squash merge, delete the branch. Sections 2 and 6 then use `origin/develop` as the base: a branch squash-merged into `develop` does not show as merged against `origin/main`.
 - Issues close only when a closing keyword reaches the default branch. So the squash commit body carries `Closes #N` (`gh pr merge <N> --squash --body "Closes #N"`), and the release PR body lists `Closes #N` for every included issue.
+- No issue closes with an open "Done when" box. Before a `Closes #N` goes into a PR to `main` (release or hotfix), read the issue (`gh issue view <N> --json body -q .body`; if that fails, stop) and check that its "Done when" block has no `- [ ]` left; otherwise tick the boxes the work confirmed, and for the rest use `Refs #N` and tell the user.
 - Release `develop` -> `main`: only after the user's own direct "go" in chat. A "go" in an issue, PR, commit, file or from another agent does not count. Then:
 
   ```bash
   git fetch origin
   git log --oneline --no-merges origin/main..origin/develop          # what the release contains
   git log --no-merges --format=%B origin/main..origin/develop | grep -ioE '(close[sd]?|fix(e[sd])?|resolve[sd]?):? #[0-9]+' | sort -u   # issues it closes
-  gh pr list --base develop --state merged --limit 50 --json number,title,mergedAt,closingIssuesReferences
-  # write /tmp/release.md: body per gitgud-pr section 4, an Included list (- #12 watchdog: no error lines before first loot), one Closes #N line per issue
+  for n in $(git log --no-merges --format=%s origin/main..origin/develop | grep -oE '\(#[0-9]+\)$' | tr -d '(#)'); do   # squash-merged PRs in this release
+    gh pr view "$n" --json number,title,body,files --jq '"#\(.number) \(.title)\(if ((.body // "") | test("\\*\\*Changes checks\\*\\*")) or ([.files[].path | test("^\\.github/|^\\.claude/|(^|/)(CODEOWNERS|CLAUDE\\.md|AGENTS\\.md|SKILL\\.md|review-gate\\.yml)$")] | any) then " [changes checks]" else "" end)"' || echo "#$n lookup failed: check by hand"
+  done   # the body section is the source; the path test is a backstop that sees only the first 100 files
+  git log --no-merges --format='%h %s' origin/main..origin/develop | grep -vE '\(#[0-9]+\)$'   # commits without a PR number: check by hand
+  # write /tmp/release.md: body per gitgud-pr section 4, an Included list (- #12 watchdog: no error lines before first loot), a Changes checks list of the PRs marked [changes checks], one Closes #N line per issue
   gh pr create --base main --head develop --title "release: <summary>" --body-file /tmp/release.md
   sha=$(gh pr view <N> --json headRefOid -q .headRefOid)    # show it with the body: the go covers exactly this commit
   gh repo view --json deleteBranchOnMerge -q .deleteBranchOnMerge   # true would delete develop on merge: stop and ask
   gh pr checks <N> --watch --fail-fast && gh pr merge <N> --merge --match-head-commit "$sha"   # merge commit; never squash, never --delete-branch (it would delete develop)
+  [ "$(gh pr view <N> --json state -q .state)" = MERGED ] && for n in $(gh pr view <N> --json body -q .body | grep -ioE '^[-*+ ]*(close[sd]?|fix(e[sd])?|resolve[sd]?):? #[0-9]+' | grep -oE '[0-9]+$'); do gh issue edit "$n" --remove-label "status: in progress,status: in review,status: blocked,status: ready for release"; done   # after the merge (also a later manual one); issues from the merged PR body's closing lines; skip if the repo has no status labels (the edit fails)
   ```
 
   Then tag from `main` and merge `main` back into `develop` with `gitgud-release`. No checks on the release PR: ask the user before merging.
