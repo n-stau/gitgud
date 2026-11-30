@@ -93,7 +93,11 @@ Merge only when all of these hold; otherwise do not merge and report:
 - the last round had no findings at all, nits included;
 - every "Done when" box in the issue is ticked (4b);
 - `gh pr view <N> --json mergeStateStatus,statusCheckRollup` shows `CLEAN` and at least one check, all `SUCCESS`, `SKIPPED` or `NEUTRAL` (no checks at all: no merge; report it and offer `gitgud-ci`);
-- the PR does not change what decides its own checks: `.github/workflows/`, `.github/actions/`, `CODEOWNERS`, rulesets, test or lint runner configuration, the test, lint or CI entries of a manifest, any script a workflow runs, agent instruction files (`AGENTS.md`, `CLAUDE.md`, `.claude/`, skill files), and it deletes no tests (`gh api repos/{owner}/{repo}/pulls/<N>/files --paginate --jq '.[] | "\(.status) \(.filename) \(.previous_filename // "")"'` lists every file; for `renamed`, check the old path too). GitHub runs a PR's own version of these, so such a PR can turn its own checks green and needs the user's review; other files (code, dependencies, lockfiles, templates) do not block the merge.
+- the PR changes none of the files that decide its own checks and deletes no tests. Those files: `.github/workflows/`, `.github/actions/`, `CODEOWNERS`, test or lint runner configuration, the test, lint or CI entries of a manifest, any script a workflow runs, and agent instruction files (`AGENTS.md`, `CLAUDE.md`, `.claude/`, skill files). GitHub runs a PR's own version of its workflows and the scripts they call, so such a PR can turn its own checks green and needs the user's review. Other files (code, dependencies, lockfiles, templates) do not block the merge. Check on the PR head:
+  ```bash
+  gh api repos/{owner}/{repo}/pulls/<N>/files --paginate --jq '.[] | "\(.status) \(.filename) \(.previous_filename // "")"'   # every file; for renamed, check the old path too
+  gh api repos/{owner}/{repo}/pulls/<N>/files --paginate --jq '.[].filename' | while read -r f; do grep -rlF -- "$f" .github/workflows .github/actions 2>/dev/null; done   # any output: a workflow runs a changed file
+  ```
 
 ```bash
 sha=<sha from 4a of the clean round>   # paste it literally: shell variables do not survive between calls
