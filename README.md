@@ -58,7 +58,7 @@ make this repo ready to go public
 | `gitgud-issue` | Plain-language bug and task issues, issue templates, issue -> branch -> PR |
 | `gitgud-pr` | Self-review, plain-language PR body, splitting, review replies, merge and cleanup |
 | `gitgud-ci` | Actions checks pinned by SHA, PR template, optional rules for main |
-| `gitgud-ship-issue` | Local loop: issue -> branch -> PR -> up to 5 rounds of fresh-agent review and fixes -> merge into develop only with no findings (`review-gate` check `gate`) |
+| `gitgud-ship-issue` | Local loop: issue -> branch -> PR -> fresh-agent review and fix rounds until one has no findings -> merge into develop only with no findings (`review-gate` check `gate`) |
 | `gitgud-release` | Semver bump, changelog, manifest versions, annotated tag and GitHub release |
 | `gitgud-go-public` | Release-readiness checklist for publishing a private repo |
 | `scrub-private-data` | Find and remove secrets, personal data and metadata in files and full history |
