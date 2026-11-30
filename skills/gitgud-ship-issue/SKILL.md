@@ -18,7 +18,7 @@ This skill orchestrates; the steps follow `gitgud-issue` (issue text), `gitgud-b
 - Issue from someone without write access (`gitgud-issue` section 5): ask the user before implementing.
 - At most 5 agents at once; parallel agents never touch the same files.
 - One issue, one branch, one PR. After review has started, fixes are new commits: no rebase, no force push.
-- GitHub enforces the loop with the required check `gate` from `review-gate.yml` next to this file: a PR merges only when its last loop review (by the owner or a collaborator) is on the head commit and says "No findings" (release and back-merge PRs from `develop`/`main` are exempt from this part), and every issue it closes has all "Done when" boxes ticked; an issue closed as completed with an open box is reopened. Repo without `.github/workflows/review-gate.yml`: offer to add it by its own PR (it changes `.github/`, so the user reviews it), then require `gate` in the rulesets of `main` and `develop`.
+- GitHub enforces the loop with the required check `gate` from `review-gate.yml` next to this file: a PR merges only when its last loop review (by the owner or a collaborator) is on the head commit and says "No findings" (release and back-merge PRs from `develop`/`main` are exempt from this part), and every issue it closes has all "Done when" boxes ticked; an issue closed as completed with an open box is reopened. Repo without `.github/workflows/review-gate.yml`: offer to add it by its own PR (it changes `.github/workflows/`, so the user reviews it), then require `gate` in the rulesets of `main` and `develop`.
 
 ## 1. Issue
 
@@ -93,7 +93,7 @@ Merge only when all of these hold; otherwise do not merge and report:
 - the last round had no findings at all, nits included;
 - every "Done when" box in the issue is ticked (4b);
 - `gh pr view <N> --json mergeStateStatus,statusCheckRollup` shows `CLEAN` and at least one check, all `SUCCESS`, `SKIPPED` or `NEUTRAL` (no checks at all: no merge; report it and offer `gitgud-ci`);
-- the PR does not change what decides its own checks: `.github/workflows/`, rulesets, test configuration, agent instruction files (`AGENTS.md`, `CLAUDE.md`, `.claude/`, skill files), and it deletes no tests (`gh api repos/{owner}/{repo}/pulls/<N>/files --paginate --jq '.[] | "\(.status) \(.filename) \(.previous_filename // "")"'` lists every file; for `renamed`, check the old path too). GitHub runs a PR's own version of its workflows, so such a PR can turn its own checks green: it needs the user's review. Everything else (code, build, install and release scripts, dependency manifests and lockfiles, templates) merges once review and checks are green.
+- the PR does not change what decides its own checks: `.github/workflows/`, `.github/actions/`, `CODEOWNERS`, rulesets, test or lint runner configuration, the test, lint or CI entries of a manifest, any script a workflow runs, agent instruction files (`AGENTS.md`, `CLAUDE.md`, `.claude/`, skill files), and it deletes no tests (`gh api repos/{owner}/{repo}/pulls/<N>/files --paginate --jq '.[] | "\(.status) \(.filename) \(.previous_filename // "")"'` lists every file; for `renamed`, check the old path too). GitHub runs a PR's own version of these, so such a PR can turn its own checks green and needs the user's review; other files (code, dependencies, lockfiles, templates) do not block the merge.
 
 ```bash
 sha=<sha from 4a of the clean round>   # paste it literally: shell variables do not survive between calls
