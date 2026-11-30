@@ -52,7 +52,7 @@ jobs:
           [ -z "$(last_review <<<'[[]]')" ]
           [ "$(last_review <<<"[[$(rv COMMENTED OWNER e '**Review 4 · M** - 1 finding.\nNo findings after the fix.')]]")" = "e **Review 4 · M** - 1 finding." ]
           [ -n "$(last_review <<<"[[$(rv COMMENTED OWNER f '**Review 2/5 · M** - No findings.')]]")" ]
-          for bad in '**Review 12x · M** - No findings.' '**Review 3** - No findings.' '**Review 1 notes** - No findings.'; do [ -z "$(last_review <<<"[[$(rv COMMENTED OWNER g "$bad")]]")" ]; done
+          for bad in '**Review 12x · M** - No findings.' '**Review 3** - No findings.' '**Review 1 notes** - No findings.' '**Review 3/6 · M** - No findings.'; do [ -z "$(last_review <<<"[[$(rv COMMENTED OWNER g "$bad")]]")" ]; done
       - name: Last review loop round has no findings
         if: env.EXEMPT != 'true'
         run: |
