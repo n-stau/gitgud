@@ -18,7 +18,7 @@ This skill orchestrates; the steps follow `gitgud-issue` (issue text), `gitgud-b
 - Issue from someone without write access (`gitgud-issue` section 5): ask the user before implementing.
 - At most 5 agents at once; parallel agents never touch the same files.
 - One issue, one branch, one PR. After review has started, fixes are new commits: no rebase, no force push.
-- GitHub enforces the loop with the required check `gate` from `review-gate.yml` next to this file: a PR merges only when its last loop review (by the owner or a collaborator) is on the head commit and says "No findings" (release and back-merge PRs from `develop`/`main` are exempt from this part), and every issue it closes has all "Done when" boxes ticked; an issue closed as completed with an open box is reopened. Repo without `.github/workflows/review-gate.yml`: offer to add it by its own PR through this loop (it has no `gate` yet, so the clean loop review is its only gate), then require `gate` in the rulesets of `main` and `develop`.
+- GitHub enforces the loop with the required check `gate` from `review-gate.yml` next to this file: a PR merges only when its last loop review (by the owner or a collaborator) is on the head commit and says "No findings" (release and back-merge PRs from `develop`/`main` are exempt from this part), and every issue it closes has all "Done when" boxes ticked; an issue closed as completed with an open box is reopened. Repo without `.github/workflows/review-gate.yml`: offer to add it by its own PR through this loop (`gate` is not required yet, so the clean loop review is the only enforced gate), then require `gate` in the rulesets of `main` and `develop`.
 
 ## 1. Issue
 
@@ -113,4 +113,4 @@ git switch develop && git pull --ff-only
 
 Tell the user: PR URL, merged or not, rounds run, findings fixed (with SHAs), findings declined (with reason), findings still open, check status, anything not tested, any stash you created.
 
-`main` changes only through the release PR `develop` -> `main`, opened and merged per `gitgud-branch` section 8 after the user's own direct "go" in this chat. Its body lists every merged PR with a **Changes checks** section, so the go covers them. Then offer `gitgud-release` for the tag.
+`main` changes only through the release PR `develop` -> `main`, opened and merged per `gitgud-branch` section 8 after the user's own direct "go" in this chat. Its body lists every PR the release command marks `[changes checks]` (`gitgud-branch` section 8), so the go covers them. Then offer `gitgud-release` for the tag.
