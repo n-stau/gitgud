@@ -128,7 +128,11 @@ sha=<sha from 4a of the clean round>   # paste it literally: shell variables do 
 cd "<main checkout>"                  # leave the issue worktree before removing it
 git worktree remove "../<repo>-<N>"   # if a worktree was used: the branch is on GitHub
 # Status labels block first (set_status)
-gh pr merge <N> --squash --delete-branch --body "Closes #<issue>" --match-head-commit "$sha" && set_status "status: ready for release" <issue> || { set_status "status: blocked" <issue>; exit 1; }
+if gh pr merge <N> --squash --delete-branch --body "Closes #<issue>" --match-head-commit "$sha"; then
+  set_status "status: ready for release" <issue>
+else
+  set_status "status: blocked" <issue>; exit 1
+fi
 git switch develop && git pull --ff-only
 ```
 
