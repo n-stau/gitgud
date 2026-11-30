@@ -32,9 +32,9 @@ The shipped issue carries exactly one status label, so the issue list shows wher
 | `status: ready for release` | `0e8a16` | the PR is merged into `develop` (step 5); the release removes it |
 
 ```bash
-have=$(gh label list --limit 200 --json name -q '.[].name') || exit 1
+have=$(gh label list --limit 200 --json name -q '.[].name') || { echo "label list failed: report it"; exit 1; }
 for l in "status: in progress|fbca04|Branch exists, being built" "status: in review|1d76db|PR open, review loop running" "status: blocked|d93f0b|Loop stopped, needs the user" "status: ready for release|0e8a16|Merged into develop, waits for the release to main"; do
-  IFS='|' read -r name color desc <<<"$l"; grep -qxF "$name" <<<"$have" || gh label create "$name" --color "$color" --description "$desc"
+  IFS='|' read -r name color desc <<<"$l"; grep -qixF "$name" <<<"$have" || gh label create "$name" --color "$color" --description "$desc"
 done   # creates only missing labels (keeps your colors); removing a label the repo lacks would fail the edit
 set_status() {   # set_status "<label>" <issue>: removes the other three, adds this one
   others=$(printf '%s\n' "status: in progress" "status: in review" "status: blocked" "status: ready for release" | grep -vxF "$1" | paste -sd, -)
