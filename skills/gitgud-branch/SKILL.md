@@ -116,8 +116,9 @@ Used when the repo has `develop` or the user asks for this model. `main` holds r
   git fetch origin
   git log --oneline --no-merges origin/main..origin/develop          # what the release contains
   git log --no-merges --format=%B origin/main..origin/develop | grep -ioE '(close[sd]?|fix(e[sd])?|resolve[sd]?):? #[0-9]+' | sort -u   # issues it closes
-  rel=$(git log -1 --format=%cI origin/main)   # time of the last release merge
-  gh pr list --base develop --state merged --search "merged:>$rel" --limit 200 --json number,title,body,files --jq '.[] | "#\(.number) \(.title)\(if ((.body // "") | test("\\*\\*Changes checks\\*\\*")) or ([.files[].path | test("^\\.github/|^\\.claude/|(^|/)(CODEOWNERS|CLAUDE\\.md|AGENTS\\.md|SKILL\\.md)$")] | any) then " [changes checks]" else "" end)"'   # PRs since the last release
+  for n in $(git log --no-merges --format=%s origin/main..origin/develop | grep -oE '\(#[0-9]+\)$' | tr -d '(#)'); do   # squash-merged PRs in this release
+    gh pr view "$n" --json number,title,body,files --jq '"#\(.number) \(.title)\(if ((.body // "") | test("\\*\\*Changes checks\\*\\*")) or ([.files[].path | test("^\\.github/|^\\.claude/|(^|/)(CODEOWNERS|CLAUDE\\.md|AGENTS\\.md|SKILL\\.md)$")] | any) then " [changes checks]" else "" end)"'
+  done   # the body section is the source; the path test is a backstop that sees only the first 100 files
   # write /tmp/release.md: body per gitgud-pr section 4, an Included list (- #12 watchdog: no error lines before first loot), a Changes checks list of the PRs marked [changes checks], one Closes #N line per issue
   gh pr create --base main --head develop --title "release: <summary>" --body-file /tmp/release.md
   sha=$(gh pr view <N> --json headRefOid -q .headRefOid)    # show it with the body: the go covers exactly this commit

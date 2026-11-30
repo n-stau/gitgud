@@ -26,7 +26,7 @@ env:
     closing_refs() { grep -ioE '(^|[^[:alnum:]_])(close[sd]?|fix(e[sd])?|resolve[sd]?):? #[0-9]+' | grep -oE '[0-9]+$' | sort -u; }
     last_review() { jq -r 'add // [] | [.[] | select(.state != "DISMISSED")
       | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
-      | select(.body | test("^\\*\\*Review [0-9]+[ /]"))] | last // empty
+      | select(.body | test("^\\*\\*Review [0-9]+(/5)? ·"))] | last // empty
       | "\(.commit_id) \(.body | split("\n")[0])"'; }
 jobs:
   gate:
@@ -50,9 +50,9 @@ jobs:
           rv() { printf '{"state":"%s","author_association":"%s","commit_id":"%s","body":"%s"}' "$@"; }
           [ "$(last_review <<<"[[$(rv COMMENTED OWNER a '**Review 1 · M** - 2 findings.')],[$(rv DISMISSED OWNER b '**Review 2 · M** - No findings.'),$(rv COMMENTED NONE c '**Review 3 · M** - No findings.'),$(rv COMMENTED OWNER d 'looks fine')]]")" = "a **Review 1 · M** - 2 findings." ]
           [ -z "$(last_review <<<'[[]]')" ]
-          [ -n "$(last_review <<<"[[$(rv COMMENTED OWNER f '**Review 2/5 · M** - No findings.')]]")" ]
-          [ -z "$(last_review <<<"[[$(rv COMMENTED OWNER g '**Review 12x · M** - No findings.')]]")" ]
           [ "$(last_review <<<"[[$(rv COMMENTED OWNER e '**Review 4 · M** - 1 finding.\nNo findings after the fix.')]]")" = "e **Review 4 · M** - 1 finding." ]
+          [ -n "$(last_review <<<"[[$(rv COMMENTED OWNER f '**Review 2/5 · M** - No findings.')]]")" ]
+          for bad in '**Review 12x · M** - No findings.' '**Review 3** - No findings.' '**Review 1 notes** - No findings.'; do [ -z "$(last_review <<<"[[$(rv COMMENTED OWNER g "$bad")]]")" ]; done
       - name: Last review loop round has no findings
         if: env.EXEMPT != 'true'
         run: |
