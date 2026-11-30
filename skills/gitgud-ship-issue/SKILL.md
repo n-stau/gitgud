@@ -93,7 +93,7 @@ Merge only when all of these hold; otherwise do not merge and report:
 - the last round had no findings at all, nits included;
 - every "Done when" box in the issue is ticked (4b);
 - `gh pr view <N> --json mergeStateStatus,statusCheckRollup` shows `CLEAN` and at least one check, all `SUCCESS`, `SKIPPED` or `NEUTRAL` (no checks at all: no merge; report it and offer `gitgud-ci`);
-- the PR does not change `.github/` (workflows, rulesets, templates), install, build or release scripts, dependency manifests or lockfiles, test configuration, agent instruction files (`AGENTS.md`, `CLAUDE.md`, `.claude/`, skill files), or delete tests (`gh api repos/{owner}/{repo}/pulls/<N>/files --paginate --jq '.[] | "\(.status) \(.filename) \(.previous_filename // "")"'` lists every file; for `renamed`, check the old path too): such a PR can turn its own checks green, so it needs the user's review.
+- the PR does not change what decides its own checks: `.github/workflows/`, rulesets, test configuration, agent instruction files (`AGENTS.md`, `CLAUDE.md`, `.claude/`, skill files), and it deletes no tests (`gh api repos/{owner}/{repo}/pulls/<N>/files --paginate --jq '.[] | "\(.status) \(.filename) \(.previous_filename // "")"'` lists every file; for `renamed`, check the old path too). GitHub runs a PR's own version of its workflows, so such a PR can turn its own checks green: it needs the user's review. Everything else (code, build, install and release scripts, dependency manifests and lockfiles, templates) merges once review and checks are green.
 
 ```bash
 sha=<sha from 4a of the clean round>   # paste it literally: shell variables do not survive between calls
