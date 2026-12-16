@@ -37,15 +37,16 @@ env:
       [ "${1:-0}" -ge 15 ] && grep -qE '^[^ ]+ \*\*Review (1[5-9]|[2-9][0-9]|[1-9][0-9]{2,}) · [^*]+\*\* - Nit stop\.' <<<"$l"; }
     nit_prev() { jq -ce --arg r "$1" '.[-2] // empty | select(.body | split("\n")[0] | test("^\\*\\*Review " + $r + " · [^*]+\\*\\* - [0-9]+ findings?\\.$"))'; }
     nits_only() { jq -e --argjson n "$1" '$n > 0 and length == $n and all(.[]; .body | test("^\\*\\*Review [^\\n]*\\n\\n\\*\\*nit\\*\\*: ") and (test("\\*\\*(bug|risk|test|scope)\\*\\*:") | not))' >/dev/null; }
-    nit_stop_ok() { local last round prev count raw comments
+    nit_stop_ok() { local last round prev count raw comments ahead
       last=$(last_review <<<"$1"); round=$(sed -E 's/^[^ ]+ \*\*Review ([0-9]+) .*/\1/' <<<"$last")
       prev=$(loop_reviews <<<"$1" | nit_prev "$round") || { echo "::error::A nit stop must follow a loop review of round $round with a finding count."; return 1; }
       count=$(jq -r '.body | capture(" - (?<n>[0-9]+) findings?\\.").n' <<<"$prev")
       raw=$(gh api --paginate --slurp "repos/$REPO/pulls/$PR/reviews/$(jq -r .id <<<"$prev")/comments") && comments=$(jq -c 'add // []' <<<"$raw") && [ -n "$comments" ] \
         || { echo "::error::Could not read the comments of review $(jq -r .id <<<"$prev")."; return 1; }
       nits_only "$count" <<<"$comments" || { echo "::error::The review before the nit stop has findings that are not inline nits."; return 1; }
-      gh api "repos/$REPO/compare/$(jq -r .commit_id <<<"$prev")...$2" --jq '.status == "ahead" and .ahead_by > 0' | grep -qx true \
-        || { echo "::error::No new commits since the nits-only review."; return 1; }; }
+      ahead=$(gh api "repos/$REPO/compare/$(jq -r .commit_id <<<"$prev")...$2" --jq '.status == "ahead" and .ahead_by > 0') \
+        || { echo "::error::Could not compare $(jq -r .commit_id <<<"$prev")...$2."; return 1; }
+      [ "$ahead" = true ] || { echo "::error::No new commits since the nits-only review."; return 1; }; }
     gate_ok() { local last n
       last=$(last_review <<<"$1"); n=$(( $(loop_reviews <<<"$1" | jq length) - 1 ))   # loop reviews before the last
       echo "head $2"; echo "last review: ${last:-none}"; echo "earlier loop reviews: $n"
@@ -107,13 +108,16 @@ jobs:
             + [{id: 99, state: "COMMENTED", author_association: "OWNER", commit_id: "H", body: "**Review 15 · M** - Nit stop."}]]')
           gh() { case "$*" in
             *reviews/15/comments*) [ -z "$FAIL" ] || { echo '{"message":"Not Found"}'; return 1; }; printf '[[{"path":"a.md","line":10,"body":"**Review 15 · M**\\n\\n**%s**: x"}]]' "$KIND" ;;
-            *compare/old...H*) echo "$AHEAD" ;;
+            *compare/old...H*) [ "$AHEAD" != fail ] || { echo '{"message":"Not Found"}'; return 1; }; echo "$AHEAD" ;;
           esac; }
           KIND=nit AHEAD=true nit_stop_ok "$revs" H
           if KIND=nit AHEAD=false nit_stop_ok "$revs" H >/dev/null; then echo "nit_stop_ok accepted unfixed nits"; exit 1; fi
           if KIND=bug AHEAD=true nit_stop_ok "$revs" H >/dev/null; then echo "nit_stop_ok accepted a bug round"; exit 1; fi
           if KIND=nit AHEAD=true nit_stop_ok "$(jq -c '.[0][13].body = "**Review 14 · M** - 1 finding." | .[0] |= del(.[14])' <<<"$revs")" H >/dev/null; then echo "nit_stop_ok accepted another round"; exit 1; fi
           KIND=nit AHEAD=true gate_ok "$revs" H >/dev/null
+          if KIND=bug AHEAD=true gate_ok "$revs" H >/dev/null; then echo "gate_ok accepted a bug round"; exit 1; fi
+          if KIND=nit AHEAD=false gate_ok "$revs" H >/dev/null; then echo "gate_ok accepted unfixed nits"; exit 1; fi
+          if [ "$(KIND=nit AHEAD=fail nit_stop_ok "$revs" H)" != "::error::Could not compare old...H." ]; then echo "nit_stop_ok ignored a failed compare call"; exit 1; fi
           if [ "$(KIND=nit AHEAD=true FAIL=1 nit_stop_ok "$revs" H)" != "::error::Could not read the comments of review 15." ]; then echo "nit_stop_ok ignored a failed comments call"; exit 1; fi
           if KIND=nit AHEAD=true gate_ok "$(jq -c '.[0] |= del(.[0])' <<<"$revs")" H >/dev/null; then echo "gate_ok accepted a nit stop after 14 earlier loop reviews"; exit 1; fi
           if gate_ok "$revs" other >/dev/null; then echo "gate_ok accepted a review on another commit"; exit 1; fi
