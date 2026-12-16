@@ -1,7 +1,8 @@
 # review-gate: lives in .github/workflows/review-gate.yml; the required check is "gate" on main and develop.
 # PR: the last review-loop review (by owner/member/collaborator, not dismissed) is on the head commit and says
 # "No findings", or "Nit stop" once there are 15 loop reviews (release and back-merge PRs from this repo's
-# develop/main are exempt), and every issue the PR closes has all "Done when" boxes ticked. Issue closed as completed with an open box: reopened.
+# develop/main are exempt), and every issue the PR closes has all "Done when" boxes ticked. A nit stop must follow
+# a loop review of the same round whose inline comments are all nits. Issue closed as completed with an open box: reopened.
 # A new review re-runs the failed gate runs of the head commit: GitHub blocks the merge while any of them failed.
 name: review-gate
 on:
@@ -21,6 +22,7 @@ env:
   # open_boxes: print unticked boxes in the "Done when" block (from that line to the next bold line, heading or <details>)
   # closing_refs: print issue numbers after a closing keyword that stands as its own word
   # clean <loop reviews>: the "<commit> <first line>" on stdin says "No findings", or "Nit stop" at round 15+ with 15+ loop reviews
+  # nits_only: the review comments JSON array on stdin is non-empty and every comment is a "**nit**:" finding
   # loop_reviews: from slurped reviews JSON, print the loop reviews by a collaborator, not dismissed, as one JSON array
   # last_review: from slurped reviews JSON, print "<commit> <first line>" of the last loop review by a collaborator, not dismissed
   LIB: |
@@ -29,6 +31,7 @@ env:
     clean() { local l; l=$(cat)
       grep -qE '^[^ ]+ \*\*Review [0-9]+(/5)? · [^*]+\*\* - No findings\.' <<<"$l" && return
       [ "${1:-0}" -ge 15 ] && grep -qE '^[^ ]+ \*\*Review (1[5-9]|[2-9][0-9]|[1-9][0-9]{2,}) · [^*]+\*\* - Nit stop\.' <<<"$l"; }
+    nits_only() { jq -e 'length > 0 and all(.[]; .body | test("\\n\\n\\*\\*nit\\*\\*: "))' >/dev/null; }
     loop_reviews() { jq -c 'add // [] | [.[] | select(.state != "DISMISSED")
       | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
       | select(.body | test("^\\*\\*Review [0-9]+(/5)? ·"))]'; }
@@ -68,8 +71,12 @@ jobs:
             'a **Review 099 · M** - Nit stop.' 'a **Review 15 · M** - nit stop.'; do
             if clean 99 <<<"$bad"; then echo "accepted: $bad"; exit 1; fi
           done
+          nits_only <<<'[{"body":"**Review 15 · M**\n\n**nit**: a **Fix:** b"}]'
+          for bad in '[]' '[{"body":"**Review 15 · M**\n\n**nit**: a"},{"body":"**Review 15 · M**\n\n**bug**: says **nit**: x"}]'; do
+            if nits_only <<<"$bad"; then echo "nits_only accepted: $bad"; exit 1; fi
+          done
           [ "$(loop_reviews <<<"[[$(rv COMMENTED OWNER a '**Review 1 · M** - 2 findings.'),$(rv COMMENTED OWNER b 'looks fine')]]" | jq length)" = 1 ]
-      - name: Last review loop round has no findings
+      - name: Last review loop round is clean or a nit stop
         if: env.EXEMPT != 'true'
         run: |
           head=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
@@ -80,7 +87,15 @@ jobs:
           echo "head $head"; echo "last review: ${last:-none}"; echo "loop reviews: $n"
           [ -n "$last" ] || { echo "::error::No review loop review yet."; exit 1; }
           [ "${last%% *}" = "$head" ] || { echo "::error::Last review is not on the head commit: review again."; exit 1; }
-          clean "$n" <<<"$last" || { echo "::error::Last review has findings (a nit stop counts only from round 15)."; exit 1; }
+          clean "$n" <<<"$last" || { echo "::error::Last review has findings (a nit stop counts only from round 15 with 15+ loop reviews)."; exit 1; }
+          if grep -q '\*\* - Nit stop\.' <<<"$last"; then
+            round=$(sed -E 's/^[^ ]+ \*\*Review ([0-9]+) .*/\1/' <<<"$last")
+            prev=$(loop_reviews <<<"$reviews" | jq -c '.[-2] // empty')
+            jq -e --arg r "$round" '.body | startswith("**Review " + $r + " ·")' <<<"${prev:-null}" >/dev/null \
+              || { echo "::error::A nit stop must follow a loop review of round $round."; exit 1; }
+            gh api --paginate --slurp "repos/$REPO/pulls/$PR/reviews/$(jq -r .id <<<"$prev")/comments" | jq -c 'add // []' | nits_only \
+              || { echo "::error::The review before the nit stop has findings that are not nits."; exit 1; }
+          fi
       - name: Closed issues have every Done when box ticked
         run: |
           eval "$LIB"
