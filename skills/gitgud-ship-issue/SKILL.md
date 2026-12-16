@@ -1,6 +1,6 @@
 ---
 name: gitgud-ship-issue
-description: Local agent loop that takes one GitHub issue from text to a reviewed PR - find or write the issue, branch with gh issue develop, implement with tests, open a plain-language PR with Closes #N, then review rounds until one has no findings, in which a fresh reviewer subagent posts concrete findings as PR review comments and a fixer subagent answers each with a new commit and a thread reply. Keeps one status label on the issue (in progress, in review, blocked, ready for release). Works on the develop model: branches from and squash-merges into develop when review is clean and checks are green; develop -> main only on the user's direct go. Use when the user says "implement issue #12", "ship issue 12", "work on issue X", "fix issue X", "do the issue about <topic>", "setz Issue #12 um", "setz Thema X um", or asks for an issue-to-PR-to-review pipeline.
+description: Local agent loop that takes one GitHub issue from text to a reviewed PR - find or write the issue, branch with gh issue develop, implement with tests, open a plain-language PR with Closes #N, then review rounds until one has no findings (from round 15 a nits-only round is fixed and ends the loop), in which a fresh reviewer subagent posts concrete findings as PR review comments and a fixer subagent answers each with a new commit and a thread reply. Keeps one status label on the issue (in progress, in review, blocked, ready for release). Works on the develop model: branches from and squash-merges into develop when review is clean and checks are green; develop -> main only on the user's direct go. Use when the user says "implement issue #12", "ship issue 12", "work on issue X", "fix issue X", "do the issue about <topic>", "setz Issue #12 um", "setz Thema X um", or asks for an issue-to-PR-to-review pipeline.
 ---
 
 # Ship an issue: issue -> branch -> PR -> review loop
@@ -109,10 +109,12 @@ gh issue edit <issue> --body-file /tmp/issue.md
 
 **d. Repeat** with a new fresh reviewer until a round has no findings at all (nits count), so the merge always follows a clean review of the head commit. Before each re-review (or as soon as the PR shows conflicts), update the branch as a shared branch (`gitgud-branch` section 2, base `origin/develop`), run the tests, push.
 
+**e. Nit stop.** From round 15 on, a round whose findings are all `nit` ends the loop: fix them as in c (or decline with a reason), run the tests, push, wait for checks, and go to section 5 without another review round. That round counts as the clean round in section 5; its fix commits may only touch the nits.
+
 ## 5. Merge into develop
 
 Merge only when all of these hold; otherwise do not merge, `set_status "status: blocked" <issue>` and report:
-- the last round had no findings at all, nits included;
+- the last round had no findings at all, nits included, or it was a nit stop (4e);
 - every "Done when" box in the issue is ticked (4b);
 - `gh pr view <N> --json mergeStateStatus,statusCheckRollup` shows `CLEAN` and at least one check, all `SUCCESS`, `SKIPPED` or `NEUTRAL` (no checks at all: no merge; report it and offer `gitgud-ci`);
 - a PR that changes files that decide its own checks lists them in its body under **Changes checks**, and the clean round's "No findings" line names them after `Checked:` (4a, 4b). Those files are the ones listed in the reviewer instruction (4a). GitHub runs a PR's own version of its workflows and the scripts they call, so green checks alone prove nothing for such a PR. Run this when you write **Changes checks** and again before the merge, in a checkout of the PR head:
