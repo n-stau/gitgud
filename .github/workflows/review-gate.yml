@@ -35,7 +35,7 @@ env:
       grep -qE '^[^ ]+ \*\*Review [0-9]+(/5)? · [^*]+\*\* - No findings\.' <<<"$l" && return
       [ "${1:-0}" -ge 15 ] && grep -qE '^[^ ]+ \*\*Review (1[5-9]|[2-9][0-9]|[1-9][0-9]{2,}) · [^*]+\*\* - Nit stop\.' <<<"$l"; }
     nit_prev() { jq -ce --arg r "$1" '.[-2] // empty | select(.body | split("\n")[0] | test("^\\*\\*Review " + $r + " · [^*]+\\*\\* - [0-9]+ findings?\\.$"))'; }
-    nits_only() { jq -e --argjson n "$1" '$n > 0 and length == $n and all(.[]; .body | test("^\\*\\*Review [^\\n]*\\n\\n\\*\\*nit\\*\\*: "))' >/dev/null; }
+    nits_only() { jq -e --argjson n "$1" '$n > 0 and length == $n and all(.[]; .body | test("^\\*\\*Review [^\\n]*\\n\\n\\*\\*nit\\*\\*: ") and (test("\\*\\*(bug|risk|test|scope)\\*\\*:") | not))' >/dev/null; }
     nit_stop_ok() { local last round prev count comments
       last=$(last_review <<<"$1"); round=$(sed -E 's/^[^ ]+ \*\*Review ([0-9]+) .*/\1/' <<<"$last")
       prev=$(loop_reviews <<<"$1" | nit_prev "$round") || { echo "::error::A nit stop must follow a loop review of round $round with a finding count."; return 1; }
@@ -43,7 +43,7 @@ env:
       comments=$(gh api --paginate --slurp "repos/$REPO/pulls/$PR/reviews/$(jq -r .id <<<"$prev")/comments" | jq -c 'add // []')
       nits_only "$count" <<<"$comments" || { echo "::error::The review before the nit stop has findings that are not inline nits."; return 1; }
       gh api "repos/$REPO/compare/$(jq -r .commit_id <<<"$prev")...$2" --jq '.status == "ahead" and .ahead_by > 0' | grep -qx true \
-        || { echo "::error::The nits are not fixed: no new commits since the nits-only review."; return 1; }; }
+        || { echo "::error::No new commits since the nits-only review."; return 1; }; }
     loop_reviews() { jq -c 'add // [] | [.[] | select(.state != "DISMISSED")
       | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
       | select(.body | test("^\\*\\*Review [0-9]+(/5)? ·"))]'; }
@@ -84,7 +84,7 @@ jobs:
             if clean 99 <<<"$bad"; then echo "accepted: $bad"; exit 1; fi
           done
           nits_only 1 <<<'[{"body":"**Review 15 · M**\n\n**nit**: a **Fix:** b"}]'
-          for bad in '[]' '[{"body":"**Review 15 · M**\n\n**bug**: x\n\n**nit**: y"}]' '[{"body":"**Review 15 · M**\n\n**nit**: a"},{"body":"**Review 15 · M**\n\n**bug**: b"}]'; do
+          for bad in '[]' '[{"body":"**Review 15 · M**\n\n**bug**: x\n\n**nit**: y"}]' '[{"body":"**Review 15 · M**\n\n**nit**: a\n\n**bug**: b"}]' '[{"body":"**Review 15 · M**\n\n**nit**: a"},{"body":"**Review 15 · M**\n\n**bug**: b"}]'; do
             if nits_only 1 <<<"$bad" || nits_only 2 <<<"$bad"; then echo "nits_only accepted: $bad"; exit 1; fi
           done
           if nits_only 2 <<<'[{"body":"**Review 15 · M**\n\n**nit**: a"}]'; then echo "nits_only ignored the count"; exit 1; fi
