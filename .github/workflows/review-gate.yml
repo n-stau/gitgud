@@ -40,7 +40,7 @@ env:
     nit_stop_ok() { local last round prev count raw comments ahead
       last=$(last_review <<<"$1"); round=$(sed -E 's/^[^ ]+ \*\*Review ([0-9]+) .*/\1/' <<<"$last")
       prev=$(loop_reviews <<<"$1" | nit_prev "$round") || { echo "::error::A nit stop must follow a loop review of round $round with a finding count."; return 1; }
-      count=$(jq -r '.body | capture(" - (?<n>[0-9]+) findings?\\.").n' <<<"$prev")
+      count=$(jq -r '.body | split("\n")[0] | capture("\\*\\* - (?<n>[0-9]+) findings?\\.$").n' <<<"$prev")
       raw=$(gh api --paginate --slurp "repos/$REPO/pulls/$PR/reviews/$(jq -r .id <<<"$prev")/comments") && comments=$(jq -c 'add // []' <<<"$raw") && [ -n "$comments" ] \
         || { echo "::error::Could not read the comments of review $(jq -r .id <<<"$prev")."; return 1; }
       nits_only "$count" <<<"$comments" || { echo "::error::The review before the nit stop has findings that are not inline nits."; return 1; }
@@ -108,7 +108,9 @@ jobs:
             + [{id: 99, state: "COMMENTED", author_association: "OWNER", commit_id: "H", body: "**Review 15 · M** - Nit stop."}]]')
           gh() { case "$*" in
             *reviews/15/comments*) [ -z "$FAIL" ] || { echo '{"message":"Not Found"}'; return 1; }; printf '[[{"path":"a.md","line":10,"body":"**Review 15 · M**\\n\\n**%s**: x"}]]' "$KIND" ;;
-            *compare/old...H*) [ "$AHEAD" != fail ] || { echo '{"message":"Not Found"}'; return 1; }; echo "$AHEAD" ;;
+            *compare/old...H*) [ "$AHEAD" != fail ] || { echo '{"message":"Not Found"}'; return 1; }
+              case $AHEAD in true) c='{"status":"ahead","ahead_by":1}' ;; diverged) c='{"status":"diverged","ahead_by":2}' ;; *) c='{"status":"identical","ahead_by":0}' ;; esac
+              jq "${@: -1}" <<<"$c" ;;
           esac; }
           KIND=nit AHEAD=true nit_stop_ok "$revs" H
           if KIND=nit AHEAD=false nit_stop_ok "$revs" H >/dev/null; then echo "nit_stop_ok accepted unfixed nits"; exit 1; fi
@@ -117,6 +119,7 @@ jobs:
           KIND=nit AHEAD=true gate_ok "$revs" H >/dev/null
           if KIND=bug AHEAD=true gate_ok "$revs" H >/dev/null; then echo "gate_ok accepted a bug round"; exit 1; fi
           if KIND=nit AHEAD=false gate_ok "$revs" H >/dev/null; then echo "gate_ok accepted unfixed nits"; exit 1; fi
+          if KIND=nit AHEAD=diverged gate_ok "$revs" H >/dev/null; then echo "gate_ok accepted a diverged head"; exit 1; fi
           if [ "$(KIND=nit AHEAD=fail nit_stop_ok "$revs" H)" != "::error::Could not compare old...H." ]; then echo "nit_stop_ok ignored a failed compare call"; exit 1; fi
           if [ "$(KIND=nit AHEAD=true FAIL=1 nit_stop_ok "$revs" H)" != "::error::Could not read the comments of review 15." ]; then echo "nit_stop_ok ignored a failed comments call"; exit 1; fi
           if KIND=nit AHEAD=true gate_ok "$(jq -c '.[0] |= del(.[0])' <<<"$revs")" H >/dev/null; then echo "gate_ok accepted a nit stop after 14 earlier loop reviews"; exit 1; fi
