@@ -22,7 +22,7 @@ env:
   REPO: ${{ github.repository }}
   # open_boxes: print unticked boxes in the "Done when" block (from that line to the next bold line, heading or <details>)
   # closing_refs: print issue numbers after a closing keyword that stands as its own word
-  # clean <earlier loop reviews>: the "<commit> <first line>" on stdin says "No findings", or "Nit stop" at round 15+ after 15+ loop reviews
+  # clean <earlier loop reviews>: the "<commit> <first line>" on stdin says "No findings", or "Nit stop" at round 15+ after 15+ earlier loop reviews
   # nit_prev <round>: from the loop reviews array on stdin, print the one before the last if it is round <round> with "- N findings."
   # nits_only <N>: the review comments JSON array on stdin has exactly N > 0 comments, each a 4b "**nit**:" finding
   # nit_stop_ok <slurped reviews> <head>: the last loop review is a valid nit stop (calls gh; errors name what failed)
@@ -52,7 +52,7 @@ env:
       [ -n "$last" ] || { echo "::error::No review loop review yet."; return 1; }
       n=$(( $(loop_reviews <<<"$1" | jq length) - 1 )); echo "earlier loop reviews: $n"   # loop reviews before the last
       [ "${last%% *}" = "$2" ] || { echo "::error::Last review is not on the head commit: review again."; return 1; }
-      clean "$n" <<<"$last" || { echo "::error::Last review has findings (a nit stop counts only from round 15 after 15+ loop reviews)."; return 1; }
+      clean "$n" <<<"$last" || { echo "::error::Last review has findings (a nit stop counts only from round 15 after 15+ earlier loop reviews)."; return 1; }
       if grep -q '\*\* - Nit stop\.' <<<"$last"; then nit_stop_ok "$1" "$2" || return 1; fi; }
     loop_reviews() { jq -c 'add // [] | [.[] | select(.state != "DISMISSED")
       | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
@@ -94,7 +94,7 @@ jobs:
             if clean 99 <<<"$bad"; then echo "accepted: $bad"; exit 1; fi
           done
           nits_only 1 <<<'[{"body":"**Review 15 · M**\n\n**nit**: a **Fix:** b"}]'
-          for bad in '[]' '[{"body":"**Review 15 · M**\n\n**bug**: x\n\n**nit**: y"}]' '[{"body":"**Review 15 · M**\n\n**nit**: a\n\n**bug**: b"}]' '[{"body":"**Review 15 · M**\n\n**nit**: a"},{"body":"**Review 15 · M**\n\n**bug**: b"}]'; do
+          for bad in '[]' '[{"body":"**nit**: a"}]' '[{"body":"**Review 15 · M**\n\n**bug**: x\n\n**nit**: y"}]' '[{"body":"**Review 15 · M**\n\n**nit**: a\n\n**bug**: b"}]' '[{"body":"**Review 15 · M**\n\n**nit**: a"},{"body":"**Review 15 · M**\n\n**bug**: b"}]'; do
             if nits_only 1 <<<"$bad" || nits_only 2 <<<"$bad"; then echo "nits_only accepted: $bad"; exit 1; fi
           done
           if nits_only 2 <<<'[{"body":"**Review 15 · M**\n\n**nit**: a"}]'; then echo "nits_only ignored the count"; exit 1; fi
