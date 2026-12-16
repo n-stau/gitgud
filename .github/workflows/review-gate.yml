@@ -26,6 +26,7 @@ env:
   # nit_prev <round>: from the loop reviews array on stdin, print the one before the last if it is round <round> with "- N findings."
   # nits_only <N>: the review comments JSON array on stdin has exactly N > 0 comments, each a 4b "**nit**:" finding
   # nit_stop_ok <slurped reviews> <head>: the last loop review is a valid nit stop (calls gh; errors name what failed)
+  # gate_ok <slurped reviews> <head>: the last loop review is on <head> and says "No findings" or is a valid nit stop
   # loop_reviews: from slurped reviews JSON, print the loop reviews by a collaborator, not dismissed, as one JSON array
   # last_review: from slurped reviews JSON, print "<commit> <first line>" of the last loop review by a collaborator, not dismissed
   LIB: |
@@ -40,10 +41,18 @@ env:
       last=$(last_review <<<"$1"); round=$(sed -E 's/^[^ ]+ \*\*Review ([0-9]+) .*/\1/' <<<"$last")
       prev=$(loop_reviews <<<"$1" | nit_prev "$round") || { echo "::error::A nit stop must follow a loop review of round $round with a finding count."; return 1; }
       count=$(jq -r '.body | capture(" - (?<n>[0-9]+) findings?\\.").n' <<<"$prev")
-      comments=$(gh api --paginate --slurp "repos/$REPO/pulls/$PR/reviews/$(jq -r .id <<<"$prev")/comments" | jq -c 'add // []')
+      comments=$(gh api --paginate --slurp "repos/$REPO/pulls/$PR/reviews/$(jq -r .id <<<"$prev")/comments" | jq -c 'add // []') && [ -n "$comments" ] \
+        || { echo "::error::Could not read the comments of review $(jq -r .id <<<"$prev")."; return 1; }
       nits_only "$count" <<<"$comments" || { echo "::error::The review before the nit stop has findings that are not inline nits."; return 1; }
       gh api "repos/$REPO/compare/$(jq -r .commit_id <<<"$prev")...$2" --jq '.status == "ahead" and .ahead_by > 0' | grep -qx true \
         || { echo "::error::No new commits since the nits-only review."; return 1; }; }
+    gate_ok() { local last n
+      last=$(last_review <<<"$1"); n=$(( $(loop_reviews <<<"$1" | jq length) - 1 ))   # loop reviews before the last
+      echo "head $2"; echo "last review: ${last:-none}"; echo "earlier loop reviews: $n"
+      [ -n "$last" ] || { echo "::error::No review loop review yet."; return 1; }
+      [ "${last%% *}" = "$2" ] || { echo "::error::Last review is not on the head commit: review again."; return 1; }
+      clean "$n" <<<"$last" || { echo "::error::Last review has findings (a nit stop counts only from round 15 after 15+ loop reviews)."; return 1; }
+      if grep -q '\*\* - Nit stop\.' <<<"$last"; then nit_stop_ok "$1" "$2" || return 1; fi; }
     loop_reviews() { jq -c 'add // [] | [.[] | select(.state != "DISMISSED")
       | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
       | select(.body | test("^\\*\\*Review [0-9]+(/5)? ·"))]'; }
@@ -104,6 +113,10 @@ jobs:
           if KIND=nit AHEAD=false nit_stop_ok "$revs" H >/dev/null; then echo "nit_stop_ok accepted unfixed nits"; exit 1; fi
           if KIND=bug AHEAD=true nit_stop_ok "$revs" H >/dev/null; then echo "nit_stop_ok accepted a bug round"; exit 1; fi
           if KIND=nit AHEAD=true nit_stop_ok "$(jq -c '.[0][13].body = "**Review 14 · M** - 1 finding." | .[0] |= del(.[14])' <<<"$revs")" H >/dev/null; then echo "nit_stop_ok accepted another round"; exit 1; fi
+          KIND=nit AHEAD=true gate_ok "$revs" H >/dev/null
+          if KIND=nit AHEAD=true gate_ok "$(jq -c '.[0] |= del(.[0])' <<<"$revs")" H >/dev/null; then echo "gate_ok accepted a nit stop after 14 earlier loop reviews"; exit 1; fi
+          if gate_ok "$revs" other >/dev/null; then echo "gate_ok accepted a review on another commit"; exit 1; fi
+          gate_ok '[[{"state":"COMMENTED","author_association":"OWNER","commit_id":"H","body":"**Review 2 · M** - No findings."}]]' H >/dev/null
           unset -f gh
       - name: Last review loop round is clean or a nit stop
         if: env.EXEMPT != 'true'
@@ -111,13 +124,7 @@ jobs:
           head=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
           reviews=$(gh api --paginate --slurp "repos/$REPO/pulls/$PR/reviews")
           eval "$LIB"
-          last=$(last_review <<<"$reviews")
-          n=$(( $(loop_reviews <<<"$reviews" | jq length) - 1 ))   # loop reviews before the last
-          echo "head $head"; echo "last review: ${last:-none}"; echo "earlier loop reviews: $n"
-          [ -n "$last" ] || { echo "::error::No review loop review yet."; exit 1; }
-          [ "${last%% *}" = "$head" ] || { echo "::error::Last review is not on the head commit: review again."; exit 1; }
-          clean "$n" <<<"$last" || { echo "::error::Last review has findings (a nit stop counts only from round 15 after 15+ loop reviews)."; exit 1; }
-          if grep -q '\*\* - Nit stop\.' <<<"$last"; then nit_stop_ok "$reviews" "$head" || exit 1; fi
+          gate_ok "$reviews" "$head"
       - name: Closed issues have every Done when box ticked
         run: |
           eval "$LIB"
