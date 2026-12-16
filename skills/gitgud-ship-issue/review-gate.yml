@@ -100,14 +100,17 @@ jobs:
           if nits_only 2 <<<'[{"body":"**Review 15 · M**\n\n**nit**: a"}]'; then echo "nits_only ignored the count"; exit 1; fi
           p='[{"body":"**Review 15 · M** - 1 finding."},{"body":"**Review 15 · M** - Nit stop."}]'
           [ -n "$(nit_prev 15 <<<"$p")" ]
+          [ -n "$(nit_prev 15 <<<'[{"body":"**Review 15 · M** - 2 findings."},{"body":"x"}]')" ]
+          nits_only 2 <<<'[{"body":"**Review 15 · M**\n\n**nit**: a"},{"body":"**Review 15 · M**\n\n**nit**: b"}]'
           for bad in '[{"body":"**Review 14 · M** - 1 finding."},{"body":"x"}]' '[{"body":"x"}]' '[{"body":"**Review 15 · M** - No findings."},{"body":"x"}]' '[{"body":"**Review 15 · M** - 1 finding. No findings."},{"body":"x"}]'; do
             if nit_prev 15 <<<"$bad"; then echo "nit_prev accepted: $bad"; exit 1; fi
           done
           REPO=r PR=1
           revs=$(jq -nc '[[range(1;16) | {id: ., state: "COMMENTED", author_association: "OWNER", commit_id: "old", body: "**Review \(.) · M** - 1 finding."}]
             + [{id: 99, state: "COMMENTED", author_association: "OWNER", commit_id: "H", body: "**Review 15 · M** - Nit stop."}]]')
+          two=',{"path":"a.md","line":20,"body":"**Review 15 · M**\n\n**nit**: y"}'
           gh() { case "$*" in
-            *reviews/15/comments*) [ -z "$FAIL" ] || { echo '{"message":"Not Found"}'; return 1; }; printf '[[{"path":"a.md","line":10,"body":"**Review 15 · M**\\n\\n**%s**: x"}]]' "$KIND" ;;
+            *reviews/15/comments*) [ -z "$FAIL" ] || { echo '{"message":"Not Found"}'; return 1; }; printf '[[{"path":"a.md","line":10,"body":"**Review 15 · M**\\n\\n**%s**: x"}%s]]' "$KIND" "${TWO:+$two}" ;;
             *compare/old...H*) [ "$AHEAD" != fail ] || { echo '{"message":"Not Found"}'; return 1; }
               case $AHEAD in true) c='{"status":"ahead","ahead_by":1}' ;; diverged) c='{"status":"diverged","ahead_by":2}' ;; *) c='{"status":"identical","ahead_by":0}' ;; esac
               jq "${@: -1}" <<<"$c" ;;
@@ -117,6 +120,8 @@ jobs:
           if KIND=bug AHEAD=true nit_stop_ok "$revs" H >/dev/null; then echo "nit_stop_ok accepted a bug round"; exit 1; fi
           if KIND=nit AHEAD=true nit_stop_ok "$(jq -c '.[0] |= del(.[14])' <<<"$revs")" H >/dev/null; then echo "nit_stop_ok accepted another round"; exit 1; fi
           KIND=nit AHEAD=true gate_ok "$revs" H >/dev/null
+          KIND=nit AHEAD=true TWO=1 nit_stop_ok "$(jq -c '.[0][14].body = "**Review 15 · M** - 2 findings."' <<<"$revs")" H
+          if KIND=nit AHEAD=true TWO=1 nit_stop_ok "$revs" H >/dev/null; then echo "nit_stop_ok accepted 2 comments for 1 finding"; exit 1; fi
           if KIND=bug AHEAD=true gate_ok "$revs" H >/dev/null; then echo "gate_ok accepted a bug round"; exit 1; fi
           if KIND=nit AHEAD=false gate_ok "$revs" H >/dev/null; then echo "gate_ok accepted unfixed nits"; exit 1; fi
           if KIND=nit AHEAD=diverged gate_ok "$revs" H >/dev/null; then echo "gate_ok accepted a diverged head"; exit 1; fi
