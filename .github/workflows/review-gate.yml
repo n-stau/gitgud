@@ -2,8 +2,8 @@
 # PR: the last review-loop review (by owner/member/collaborator, not dismissed) is on the head commit and says
 # "No findings", or "Nit stop" after 15 earlier loop reviews (release and back-merge PRs from this repo's
 # develop/main are exempt), and every issue the PR closes has all "Done when" boxes ticked. A nit stop must
-# follow a loop review of the same round whose findings are all inline nits, and the commits since then change
-# only those files, none under .github/. Issue closed as completed with an open box: reopened.
+# follow a loop review of the same round whose findings are all inline nits, and the commits since then only modify
+# lines within 3 of a nit, outside .github/ and other check files. Issue closed as completed with an open box: reopened.
 # A new review re-runs the failed gate runs of the head commit: GitHub blocks the merge while any of them failed.
 name: review-gate
 on:
@@ -27,7 +27,8 @@ env:
   # nits_only <N>: the review comments JSON array on stdin has exactly N > 0 comments, each a 4b "**nit**:" finding
   # changes_checks: print the paths listed under "**Changes checks**" in the PR body on stdin as a JSON array
   # nit_files_ok <comments JSON> <check files JSON>: the compare JSON on stdin is ahead with new commits that only modify
-  #   files with a nit comment, each hunk within 3 lines of one, none under .github/ or in the check files
+  #   files with a nit comment: every removed or added line within 3 lines of a nit (old-side numbers), at most 7 added
+  #   lines per nit, no file under .github/, in the check files or matching a fixed list of check-deciding names
   # nit_stop_ok <slurped reviews> <head>: the last loop review is a valid nit stop (calls gh; errors name what failed)
   # loop_reviews: from slurped reviews JSON, print the loop reviews by a collaborator, not dismissed, as one JSON array
   # last_review: from slurped reviews JSON, print "<commit> <first line>" of the last loop review by a collaborator, not dismissed
@@ -39,13 +40,21 @@ env:
       [ "${1:-0}" -ge 15 ] && grep -qE '^[^ ]+ \*\*Review (1[5-9]|[2-9][0-9]|[1-9][0-9]{2,}) · [^*]+\*\* - Nit stop\.' <<<"$l"; }
     nit_prev() { jq -ce --arg r "$1" '.[-2] // empty | select(.body | split("\n")[0] | test("^\\*\\*Review " + $r + " · [^*]+\\*\\* - [0-9]+ findings?\\.$"))'; }
     nits_only() { jq -e --argjson n "$1" '$n > 0 and length == $n and all(.[]; .body | test("^\\*\\*Review [^\\n]*\\n\\n\\*\\*nit\\*\\*: "))' >/dev/null; }
-    changes_checks() { awk '/^\*\*Changes checks\*\*/ {f=1; next} f && /^[[:space:]]*$/ {exit} f && /^[-*+] / {sub(/^[-*+] +/, ""); gsub(/`/, ""); print}' | jq -Rsc 'split("\n") | map(select(length > 0))'; }
-    nit_files_ok() { jq -e --argjson c "$1" --argjson k "$2" '.status == "ahead" and .ahead_by > 0 and (.files | length > 0)
-      and all(.files[]; . as $f | $f.status == "modified" and ($f.filename | startswith(".github/") | not)
+    changes_checks() { tr -d '\r' | awk '/^\*\*Changes checks\*\*/ {f=1; next} f && /^[[:space:]]*$/ {exit} f && /^[-*+] / {sub(/^[-*+] +/, ""); gsub(/`/, ""); print}' | jq -Rsc 'split("\n") | map(select(length > 0))'; }
+    nit_files_ok() { jq -e --argjson c "$1" --argjson k "$2" '
+      def changed: split("\n") | reduce .[] as $l ({o: 0, out: []};
+        if ($l | startswith("@@")) then .o = ($l | capture("^@@ -(?<s>[0-9]+)").s | tonumber)
+        elif ($l | startswith("-")) then .out += [{p: .o, add: false}] | .o += 1
+        elif ($l | startswith("+")) then .out += [{p: .o, add: true}]
+        elif ($l | startswith("\\")) then . else .o += 1 end) | .out;
+      .status == "ahead" and .ahead_by > 0 and (.files | length > 0)
+      and all(.files[]; . as $f | [$c[] | select(.path == $f.filename) | (.original_line // .line) | select(. != null)] as $n
+        | $f.status == "modified" and ($n | length > 0)
+        and ($f.filename | test("^\\.(github|claude)/|(^|/)(CODEOWNERS|AGENTS\\.md|CLAUDE\\.md|SKILL\\.md|Makefile|package\\.json|pyproject\\.toml|setup\\.cfg|tox\\.ini)$|\\.ya?ml$|(^|/)test_[^/]*\\.py$") | not)
         and (any($k[]; . == $f.filename) | not)
-        and ([($f.patch // "") | scan("@@ -[0-9,]+ \\+([0-9]+)(?:,([0-9]+))? @@")] as $h | ($h | length > 0)
-          and all($h[]; (.[0] | tonumber) as $s | ((.[1] // "1") | tonumber) as $d
-            | any($c[]; .path == $f.filename and ((.original_line // .line) as $l | $l != null and $l >= $s - 3 and $l <= $s + $d + 3)))))' >/dev/null; }
+        and (($f.patch // "") | changed) as $ch | ($ch | length > 0)
+        and all($ch[]; .p as $p | any($n[]; (. - $p) | fabs <= 3))
+        and ([$ch[] | select(.add)] | length) <= 7 * ($n | length))' >/dev/null; }
     nit_stop_ok() { local last round prev count comments checks
       last=$(last_review <<<"$1"); round=$(sed -E 's/^[^ ]+ \*\*Review ([0-9]+) .*/\1/' <<<"$last")
       prev=$(loop_reviews <<<"$1" | nit_prev "$round") || { echo "::error::A nit stop must follow a loop review of round $round with a finding count."; return 1; }
@@ -54,7 +63,7 @@ env:
       nits_only "$count" <<<"$comments" || { echo "::error::The review before the nit stop has findings that are not inline nits."; return 1; }
       checks=$(gh api "repos/$REPO/pulls/$PR" --jq '.body // ""' | changes_checks)
       gh api "repos/$REPO/compare/$(jq -r .commit_id <<<"$prev")...$2" | nit_files_ok "$comments" "$checks" \
-        || { echo "::error::The commits after the nits-only review must fix only the nit lines, outside .github/ and the Changes checks files."; return 1; }; }
+        || { echo "::error::The commits after the nits-only review must only change lines near a nit, outside .github/ and other check files."; return 1; }; }
     loop_reviews() { jq -c 'add // [] | [.[] | select(.state != "DISMISSED")
       | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
       | select(.body | test("^\\*\\*Review [0-9]+(/5)? ·"))]'; }
@@ -106,24 +115,29 @@ jobs:
           done
           [ "$(changes_checks <<<$'x\n**Changes checks**\n- `a.yml`\n* b.md\n\nmore\n- c')" = '["a.yml","b.md"]' ]
           [ "$(changes_checks <<<'no section')" = '[]' ]
-          c='[{"path":"a.md","original_line":10},{"path":"b.md","line":5}]'
-          ok='{"status":"ahead","ahead_by":1,"files":[{"filename":"a.md","status":"modified","patch":"@@ -9,3 +9,3 @@ x"}]}'
+          [ "$(changes_checks <<<$'**Changes checks**\r\n- `a.yml`\r\n')" = '["a.yml"]' ]
+          c='[{"path":"a.md","original_line":10},{"path":"a.md","original_line":50},{"path":"b.md","line":5}]'
+          ok='{"status":"ahead","ahead_by":1,"files":[{"filename":"a.md","status":"modified","patch":"@@ -7,7 +7,8 @@\n x\n x\n x\n-old\n+new\n+new2\n x\n x\n x\n@@ -47,7 +48,7 @@\n x\n x\n x\n-old\n+new\n x\n x\n x"}]}'
           nit_files_ok "$c" '[]' <<<"$ok"
+          long=$(jq -nc '{status: "ahead", ahead_by: 1, files: [{filename: "a.md", status: "modified", patch: ("@@ -9,1 +9,40 @@\n" + ([range(40) | "+x"] | join("\n")))}]}')
+          far='{"status":"ahead","ahead_by":1,"files":[{"filename":"a.md","status":"modified","patch":"@@ -7,7 +7,7 @@\n x\n x\n x\n-a\n+b\n x\n x\n x\n@@ -30,1 +30,1 @@\n-c\n+d"}]}'
           for bad in '{"status":"identical","ahead_by":0,"files":[]}' '{"status":"diverged","ahead_by":1,"files":[]}' \
-            '{"status":"ahead","ahead_by":1,"files":[{"filename":"z.md","status":"modified","patch":"@@ -9 +9 @@"}]}' \
-            '{"status":"ahead","ahead_by":1,"files":[{"filename":"a.md","status":"modified","patch":"@@ -9,3 +9,3 @@\n@@ -40 +40 @@"}]}' \
+            '{"status":"ahead","ahead_by":1,"files":[{"filename":"z.md","status":"modified","patch":"@@ -9 +9 @@\n-a\n+b"}]}' \
             '{"status":"ahead","ahead_by":1,"files":[{"filename":"a.md","status":"modified"}]}' \
-            '{"status":"ahead","ahead_by":1,"files":[{"filename":"a.md","status":"removed","patch":"@@ -9 +9 @@"}]}'; do
+            '{"status":"ahead","ahead_by":1,"files":[{"filename":"a.md","status":"removed","patch":"@@ -10 +10 @@\n-a\n+b"}]}' \
+            "$long" "$far"; do
             if nit_files_ok "$c" '[]' <<<"$bad"; then echo "nit_files_ok accepted: $bad"; exit 1; fi
           done
           if nit_files_ok "$c" '["a.md"]' <<<"$ok"; then echo "nit_files_ok accepted a check file"; exit 1; fi
-          if nit_files_ok '[{"path":".github/x.yml","line":9}]' '[]' <<<'{"status":"ahead","ahead_by":1,"files":[{"filename":".github/x.yml","status":"modified","patch":"@@ -9 +9 @@"}]}'; then echo "nit_files_ok accepted .github/"; exit 1; fi
+          for f in .github/x.md skills/x/SKILL.md ci.yml lib/test_x.py CODEOWNERS; do
+            if nit_files_ok "[{\"path\":\"$f\",\"line\":9}]" '[]' <<<"{\"status\":\"ahead\",\"ahead_by\":1,\"files\":[{\"filename\":\"$f\",\"status\":\"modified\",\"patch\":\"@@ -9 +9 @@\\n-a\\n+b\"}]}"; then echo "nit_files_ok accepted check file $f"; exit 1; fi
+          done
           REPO=r PR=1
           revs=$(jq -nc '[[range(1;16) | {id: ., state: "COMMENTED", author_association: "OWNER", commit_id: "old", body: "**Review \(.) · M** - 1 finding."}]
             + [{id: 99, state: "COMMENTED", author_association: "OWNER", commit_id: "H", body: "**Review 15 · M** - Nit stop."}]]')
           gh() { case "$*" in
             *reviews/15/comments*) printf '[[{"path":"a.md","line":10,"body":"**Review 15 · M**\\n\\n**%s**: x"}]]' "$KIND" ;;
-            *compare/old...H*) echo "$ok" ;;
+            *compare/old...H*) echo '{"status":"ahead","ahead_by":1,"files":[{"filename":"a.md","status":"modified","patch":"@@ -10 +10 @@\n-a\n+b"}]}' ;;
             *pulls/1*) echo "" ;;
           esac; }
           KIND=nit nit_stop_ok "$revs" H
