@@ -48,9 +48,9 @@ env:
         || { echo "::error::Could not compare $(jq -r .commit_id <<<"$prev")...$2."; return 1; }
       [ "$ahead" = true ] || { echo "::error::No new commits since the nits-only review."; return 1; }; }
     gate_ok() { local last n
-      last=$(last_review <<<"$1"); n=$(( $(loop_reviews <<<"$1" | jq length) - 1 ))   # loop reviews before the last
-      echo "head $2"; echo "last review: ${last:-none}"; echo "earlier loop reviews: $n"
+      last=$(last_review <<<"$1"); echo "head $2"; echo "last review: ${last:-none}"
       [ -n "$last" ] || { echo "::error::No review loop review yet."; return 1; }
+      n=$(( $(loop_reviews <<<"$1" | jq length) - 1 )); echo "earlier loop reviews: $n"   # loop reviews before the last
       [ "${last%% *}" = "$2" ] || { echo "::error::Last review is not on the head commit: review again."; return 1; }
       clean "$n" <<<"$last" || { echo "::error::Last review has findings (a nit stop counts only from round 15 after 15+ loop reviews)."; return 1; }
       if grep -q '\*\* - Nit stop\.' <<<"$last"; then nit_stop_ok "$1" "$2" || return 1; fi; }
@@ -115,7 +115,7 @@ jobs:
           KIND=nit AHEAD=true nit_stop_ok "$revs" H
           if KIND=nit AHEAD=false nit_stop_ok "$revs" H >/dev/null; then echo "nit_stop_ok accepted unfixed nits"; exit 1; fi
           if KIND=bug AHEAD=true nit_stop_ok "$revs" H >/dev/null; then echo "nit_stop_ok accepted a bug round"; exit 1; fi
-          if KIND=nit AHEAD=true nit_stop_ok "$(jq -c '.[0][13].body = "**Review 14 · M** - 1 finding." | .[0] |= del(.[14])' <<<"$revs")" H >/dev/null; then echo "nit_stop_ok accepted another round"; exit 1; fi
+          if KIND=nit AHEAD=true nit_stop_ok "$(jq -c '.[0] |= del(.[14])' <<<"$revs")" H >/dev/null; then echo "nit_stop_ok accepted another round"; exit 1; fi
           KIND=nit AHEAD=true gate_ok "$revs" H >/dev/null
           if KIND=bug AHEAD=true gate_ok "$revs" H >/dev/null; then echo "gate_ok accepted a bug round"; exit 1; fi
           if KIND=nit AHEAD=false gate_ok "$revs" H >/dev/null; then echo "gate_ok accepted unfixed nits"; exit 1; fi
