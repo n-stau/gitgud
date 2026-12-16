@@ -45,7 +45,7 @@ env:
       count=$(jq -r '.body | split("\n")[0] | capture("\\*\\* - (?<n>[0-9]+) findings?\\.$").n' <<<"$prev")
       raw=$(gh api --paginate --slurp "repos/$REPO/pulls/$PR/reviews/$(jq -r .id <<<"$prev")/comments") && comments=$(jq -c 'add // []' <<<"$raw") && [ -n "$comments" ] \
         || { echo "::error::Could not read the comments of review $(jq -r .id <<<"$prev")."; return 1; }
-      nits_only "$count" <<<"$comments" || { echo "::error::The review before the nit stop has findings that are not inline nits."; return 1; }
+      nits_only "$count" <<<"$comments" || { echo "::error::The review before the nit stop must have exactly $count inline comments, all **nit**: findings."; return 1; }
       ahead=$(gh api "repos/$REPO/compare/$(jq -r .commit_id <<<"$prev")...$2" --jq '.status == "ahead" and .ahead_by > 0') \
         || { echo "::error::Could not compare $(jq -r .commit_id <<<"$prev")...$2."; return 1; }
       [ "$ahead" = true ] || { echo "::error::No new commits since the nits-only review."; return 1; }; }
