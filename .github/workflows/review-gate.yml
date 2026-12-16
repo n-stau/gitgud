@@ -1,6 +1,6 @@
 # review-gate: lives in .github/workflows/review-gate.yml; the required check is "gate" on main and develop.
 # PR: the last review-loop review (by owner/member/collaborator, not dismissed) is on the head commit and says
-# "No findings" (release and back-merge PRs from this repo's develop/main are exempt), and every issue the PR
+# "No findings", or from round 15 "Nit stop" (release and back-merge PRs from this repo's develop/main are exempt), and every issue the PR
 # closes has all "Done when" boxes ticked. Issue closed as completed with an open box: reopened.
 # A new review re-runs the failed gate runs of the head commit: GitHub blocks the merge while any of them failed.
 name: review-gate
@@ -20,10 +20,12 @@ env:
   REPO: ${{ github.repository }}
   # open_boxes: print unticked boxes in the "Done when" block (from that line to the next bold line, heading or <details>)
   # closing_refs: print issue numbers after a closing keyword that stands as its own word
+  # clean: the "<commit> <first line>" on stdin says "No findings", or is a nit stop from round 15 on
   # last_review: from slurped reviews JSON, print "<commit> <first line>" of the last loop review by a collaborator, not dismissed
   LIB: |
     open_boxes() { awk '/^(\*\*|#+ *)Done when/ {f=1; next} f && /^(\*\*|#|<details)/ {f=0} f && /^[[:space:]]*[-*+] \[ \]/'; }
     closing_refs() { grep -ioE '(^|[^[:alnum:]_])(close[sd]?|fix(e[sd])?|resolve[sd]?):? #[0-9]+' | grep -oE '[0-9]+$' | sort -u; }
+    clean() { grep -qE 'No findings|^[^ ]+ \*\*Review (1[5-9]|[2-9][0-9]|[1-9][0-9]{2,}) · .*Nit stop'; }
     last_review() { jq -r 'add // [] | [.[] | select(.state != "DISMISSED")
       | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
       | select(.body | test("^\\*\\*Review [0-9]+(/5)? ·"))] | last // empty
@@ -54,6 +56,10 @@ jobs:
           [ -n "$(last_review <<<"[[$(rv COMMENTED OWNER f '**Review 2/5 · M** - No findings.')]]")" ]
           [ -n "$(last_review <<<"[[$(rv COMMENTED OWNER h '**Review 12 · M** - No findings.')]]")" ]
           for bad in '**Review 12x · M** - No findings.' '**Review 3** - No findings.' '**Review 1 notes** - No findings.' '**Review 3/6 · M** - No findings.'; do [ -z "$(last_review <<<"[[$(rv COMMENTED OWNER g "$bad")]]")" ]; done
+          clean <<<'a **Review 2 · M** - No findings.'
+          clean <<<'a **Review 15 · M** - Nit stop.'
+          clean <<<'a **Review 104 · M** - Nit stop.'
+          for bad in 'a **Review 14 · M** - Nit stop.' 'a **Review 3 · M** - 2 findings.' 'a **Review 15/5 · M** - Nit stop.'; do if clean <<<"$bad"; then echo "accepted: $bad"; exit 1; fi; done
       - name: Last review loop round has no findings
         if: env.EXEMPT != 'true'
         run: |
@@ -64,7 +70,7 @@ jobs:
           echo "head $head"; echo "last review: ${last:-none}"
           [ -n "$last" ] || { echo "::error::No review loop review yet."; exit 1; }
           [ "${last%% *}" = "$head" ] || { echo "::error::Last review is not on the head commit: review again."; exit 1; }
-          grep -q 'No findings' <<<"$last" || { echo "::error::Last review has findings."; exit 1; }
+          clean <<<"$last" || { echo "::error::Last review has findings (a nit stop counts only from round 15)."; exit 1; }
       - name: Closed issues have every Done when box ticked
         run: |
           eval "$LIB"

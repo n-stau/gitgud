@@ -18,7 +18,7 @@ This skill orchestrates; the steps follow `gitgud-issue` (issue text), `gitgud-b
 - Issue from someone without write access (`gitgud-issue` section 5): ask the user before implementing.
 - At most 5 agents at once; parallel agents never touch the same files.
 - One issue, one branch, one PR. After review has started, fixes are new commits: no rebase, no force push.
-- GitHub enforces the loop with the required check `gate` from `review-gate.yml` next to this file: a PR merges only when its last loop review (by the owner or a collaborator) is on the head commit and says "No findings" (release and back-merge PRs from `develop`/`main` are exempt from this part), and every issue it closes has all "Done when" boxes ticked; an issue closed as completed with an open box is reopened. Repo without `.github/workflows/review-gate.yml`: offer to add it by its own PR through this loop (`gate` is not required yet, so the clean loop review is its only gate), then require `gate` in the rulesets of `main` and `develop`.
+- GitHub enforces the loop with the required check `gate` from `review-gate.yml` next to this file: a PR merges only when its last loop review (by the owner or a collaborator) is on the head commit and says "No findings", or from round 15 "Nit stop" (4e) (release and back-merge PRs from `develop`/`main` are exempt from this part), and every issue it closes has all "Done when" boxes ticked; an issue closed as completed with an open box is reopened. Repo without `.github/workflows/review-gate.yml`: offer to add it by its own PR through this loop (`gate` is not required yet, so the clean loop review is its only gate), then require `gate` in the rulesets of `main` and `develop`.
 
 ## Status labels
 
@@ -109,7 +109,7 @@ gh issue edit <issue> --body-file /tmp/issue.md
 
 **d. Repeat** with a new fresh reviewer until a round has no findings at all (nits count), so the merge always follows a clean review of the head commit. Before each re-review (or as soon as the PR shows conflicts), update the branch as a shared branch (`gitgud-branch` section 2, base `origin/develop`), run the tests, push.
 
-**e. Nit stop.** From round 15 on, a round whose findings are all `nit` ends the loop: fix them as in c (or decline with a reason), run the tests, push, wait for checks, and go to section 5 without another review round. That round counts as the clean round in section 5; its fix commits may only touch the nits.
+**e. Nit stop.** From round 15 on, a round whose findings are all `nit` ends the loop: fix them as in c (or decline with a reason), run the tests, push, then post a review on the new head commit (event `COMMENT`) whose first line is `**Review <round> · <model>** - Nit stop.`, followed by the fixed nits with their SHAs; wait for checks and go to section 5 without another review round. That round counts as the clean round in section 5; its fix commits may only touch the nits.
 
 ## 5. Merge into develop
 
