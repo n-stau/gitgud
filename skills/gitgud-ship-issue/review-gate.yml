@@ -89,6 +89,7 @@ jobs:
           clean 0 <<<'a **Review 2 · M** - No findings. Checked: x'
           clean 0 <<<'a **Review 2/5 · M** - No findings.'
           clean 2 <<<'a **Review 2 · M** - Nit stop.'
+          for r in 3 9 10 15; do clean 2 <<<"a **Review $r · M** - Nit stop."; done
           clean 120 <<<'a **Review 104 · M** - Nit stop. Checked: x'
           if clean 1 <<<'a **Review 2 · M** - Nit stop.'; then echo "accepted a nit stop with 1 loop review"; exit 1; fi
           for bad in 'a **Review 1 · M** - Nit stop.' 'a **Review 3 · M** - 2 findings.' 'a **Review 15/5 · M** - Nit stop.' \
